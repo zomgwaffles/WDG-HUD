@@ -273,6 +273,17 @@ namespace { void drawHudStatus(); }
 bool isHudInitializing();
 bool isHudAnnouncementActive();
 
+void setDisplayAsleep(bool asleep) {
+  auto* panel = static_cast<Arduino_CO5300*>(gfx);
+  if (asleep) {
+    setIdleAudioActive(false);  // No microphone capture with the panel off.
+    panel->displayOff();
+  } else {
+    panel->displayOn();
+    applyBrightness();
+  }
+}
+
 void initializeDisplay() {
 #ifdef GFX_EXTRA_PRE_INIT
   GFX_EXTRA_PRE_INIT();

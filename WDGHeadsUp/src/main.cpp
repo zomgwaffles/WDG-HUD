@@ -9,11 +9,45 @@
 #include "LastGoodStore.h"
 #include "GeoSectorCache.h"
 #include "esp_heap_caps.h"
+#include "ScreenSleepPolicy.h"
 
 HWCDC USBSerial;
 Navigation navigation;
 // Only the pairing passkey overlay is temporary; stored HUD data is intact.
 static bool pairingOverlayVisible = false;
+// Panel turns off after a quiet minute while no phone is connected over BLE.
+static wdg::ScreenSleepPolicy screenSleep;
+// The touch that wakes the panel must not also act as a tap or swipe.
+static bool swallowTouchUntilRelease = false;
+static uint32_t lastSeenTouchMs = 0;
+
+static void updateScreenSleep() {
+    const uint32_t nowMs = millis();
+    bool activity = digitalRead(0) == LOW;  // BOOT button
+    if (screenSleep.asleep()) {
+        if (touchFingerDown()) {
+            activity = true;
+            swallowTouchUntilRelease = true;
+        }
+    } else if (touchLastActivityMs() != lastSeenTouchMs) {
+        lastSeenTouchMs = touchLastActivityMs();
+        activity = true;
+    }
+    switch (screenSleep.update(nowMs, bleIsConnected(), activity)) {
+        case wdg::ScreenSleepPolicy::Action::Sleep:
+            Serial.println("SCREEN_SLEEP no BLE session; panel off");
+            setDisplayAsleep(true);
+            break;
+        case wdg::ScreenSleepPolicy::Action::Wake:
+            Serial.println("SCREEN_WAKE");
+            setDisplayAsleep(false);
+            if (!pairingOverlayVisible) showScreen(navigation);
+            break;
+        default:
+            break;
+    }
+    if (swallowTouchUntilRelease && !touchFingerDown()) swallowTouchUntilRelease = false;
+}
 
 void handleSerialNavigation() {
     while (USBSerial.available()) {
@@ -71,10 +105,12 @@ void setup() {
     delay(1000);
     initializeBle();
     pinMode(0, INPUT_PULLUP); // Waveshare BOOT: GPIO0, active low. Do not hold while resetting.
+    screenSleep = wdg::ScreenSleepPolicy(millis());
 }
 
 void loop() {
-    if (!pairingOverlayVisible) {
+    updateScreenSleep();
+    if (!pairingOverlayVisible && !screenSleep.asleep() && !swallowTouchUntilRelease) {
         handleSerialNavigation();
         pollTouch(navigation);
     }
@@ -126,9 +162,13 @@ void loop() {
         stopHudTicker(true); // Failed or interrupted uplink: no COMPLETE.
     }
     tickGeoSectorCache(); // Coalesced wear-conscious flash persistence.
-    tickHudTicker(); // Only repaint the subtitle when its state changes.
-    tickConnectionIcons();
-    tickLiveHeading(); // GPS redraws the center-tile arrow, never the header.
+    if (!screenSleep.asleep()) {
+        // Panel off: skip animation/icon repaints (and the idle microphone).
+        // Waking repaints the whole current screen.
+        tickHudTicker(); // Only repaint the subtitle when its state changes.
+        tickConnectionIcons();
+        tickLiveHeading(); // GPS redraws the center-tile arrow, never the header.
+    }
 
     delay(10);
 }

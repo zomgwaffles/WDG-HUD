@@ -38,6 +38,20 @@ void initializeTouch() {
     USBSerial.println("FT3168 touchscreen initialization FAILED");
   }
 }
+static uint32_t lastTouchActivityMs = 0;
+uint32_t touchLastActivityMs() { return lastTouchActivityMs; }
+
+bool touchFingerDown() {
+  static uint32_t lastReadAt = 0;
+  static bool lastDown = false;
+  const uint32_t now = millis();
+  if (now - lastReadAt < 50) return lastDown;  // Bound I2C traffic while asleep.
+  lastReadAt = now;
+  lastDown = static_cast<int32_t>(FT3168->IIC_Read_Device_Value(
+      FT3168->Arduino_IIC_Touch::Value_Information::TOUCH_FINGER_NUMBER)) >= 1;
+  return lastDown;
+}
+
 void pollTouch(Navigation& navigation) {
   // E4.1: track a touch until release. Act only once on release, with a
   // movement threshold. The old interrupt-only handler fired phantom taps.
@@ -50,6 +64,7 @@ void pollTouch(Navigation& navigation) {
   const int32_t fingers = static_cast<int32_t>(FT3168->IIC_Read_Device_Value(
       FT3168->Arduino_IIC_Touch::Value_Information::TOUCH_FINGER_NUMBER));
   if (fingers == 1) {
+    lastTouchActivityMs = now;
     const int32_t x = static_cast<int32_t>(FT3168->IIC_Read_Device_Value(
         FT3168->Arduino_IIC_Touch::Value_Information::TOUCH_COORDINATE_X));
     const int32_t y = static_cast<int32_t>(FT3168->IIC_Read_Device_Value(
