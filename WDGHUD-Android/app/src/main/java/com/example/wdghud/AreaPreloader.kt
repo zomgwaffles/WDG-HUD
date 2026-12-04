@@ -115,6 +115,7 @@ internal object AreaPreloader {
     private fun runPass(app: Context, center: SectorId, gen: Int, cookies: String, agent: String) {
         var ok = 0
         var noRecord = 0
+        var timedOut = 0
         var failed = 0
         var stopReason = "done"
         var total = 0
@@ -140,7 +141,8 @@ internal object AreaPreloader {
             notify(app, "Pre-loading area · 0/$total", 0, total)
             var lastStart: Long? = null
             var pause = 0L
-            var consecutiveFailures = 0
+            var errorStreak = 0
+            var noAnswerStreak = 0
             var yieldLogged = false
             for ((index, id) in targets.withIndex()) {
                 if (gen != generation || Thread.currentThread().isInterrupted) { stopReason = "cancelled"; break }
@@ -160,30 +162,47 @@ internal object AreaPreloader {
                 lastStart = now()
                 val result = fetch(id, cookies, agent)
                 val durationMs = now() - lastStart
-                pause = AreaPreloadPlan.pauseAfterMs(durationMs, result is Result.Failed)
+                pause = AreaPreloadPlan.pauseAfterMs(durationMs, when (result) {
+                    is Result.Failed -> AreaPreloadPlan.Outcome.FAILED
+                    Result.TimedOut -> AreaPreloadPlan.Outcome.TIMED_OUT
+                    else -> AreaPreloadPlan.Outcome.ANSWERED
+                })
                 when (result) {
                     is Result.Ok -> {
                         if (gen != generation) { stopReason = "cancelled"; break }
                         SectorCacheStore.saveOne(app, cacheKey(id),
                             SectorCacheStore.Entry(result.payload, result.atMs))
                         ok++
-                        consecutiveFailures = 0
+                        errorStreak = 0
+                        noAnswerStreak = 0
+                        Log.i(TAG, "OK id=$id ms=$durationMs")
                     }
                     Result.NoRecord -> {
                         noRecordUntil[id] = now() + AreaPreloadPlan.NO_RECORD_COOLDOWN_MS
                         noRecord++
-                        consecutiveFailures = 0
+                        errorStreak = 0
+                        noAnswerStreak = 0
+                        Log.i(TAG, "NO_RECORD id=$id ms=$durationMs")
+                    }
+                    Result.TimedOut -> {
+                        // Same sectors stall on every pass: treat as probably empty.
+                        noRecordUntil[id] = now() + AreaPreloadPlan.NO_RECORD_COOLDOWN_MS
+                        timedOut++
+                        noAnswerStreak++
+                        Log.i(TAG, "NO_ANSWER id=$id ms=$durationMs; probably empty, skipped " +
+                            "${AreaPreloadPlan.NO_RECORD_COOLDOWN_MS / 3_600_000L} h")
                     }
                     Result.LoginExpired -> { stopReason = "website login expired"; break }
                     Result.RateLimited -> { stopReason = "rate limited (HTTP 429)"; break }
                     is Result.Failed -> {
                         failed++
-                        consecutiveFailures++
+                        errorStreak++
+                        noAnswerStreak++
                         Log.w(TAG, "FAIL id=$id reason=${result.reason}")
-                        if (consecutiveFailures >= AreaPreloadPlan.MAX_CONSECUTIVE_FAILURES) {
-                            stopReason = "too many failures"; break
-                        }
                     }
+                }
+                if (AreaPreloadPlan.shouldGiveUp(errorStreak, noAnswerStreak)) {
+                    stopReason = "WDGWars not answering"; break
                 }
                 val doneCount = index + 1
                 if (doneCount % 10 == 0 || doneCount == total)
@@ -195,7 +214,7 @@ internal object AreaPreloader {
             stopReason = "error ${e.javaClass.simpleName}"
         } finally {
             Log.i(TAG, "END center=$center reason=$stopReason saved=$ok noRecord=$noRecord " +
-                "failed=$failed planned=$total")
+                "noAnswer=$timedOut failed=$failed planned=$total")
             if (total > 0) {
                 if (stopReason == "done") notify(app, "Area ready · $ok sectors saved", null, null)
                 else notify(app, "Area pre-load paused ($stopReason) · $ok saved", null, null)
@@ -213,6 +232,7 @@ internal object AreaPreloader {
     private sealed class Result {
         class Ok(val payload: String, val atMs: Long) : Result()
         object NoRecord : Result()
+        object TimedOut : Result()
         object LoginExpired : Result()
         object RateLimited : Result()
         class Failed(val reason: String) : Result()
@@ -244,6 +264,12 @@ internal object AreaPreloader {
                     if (validDetail(payload)) Result.Ok(payload, now()) else Result.NoRecord
                 }
             }
+        } catch (e: java.net.SocketTimeoutException) {
+            // Connecting is a network problem; a READ timeout means WDGWars
+            // accepted the request but never answered (probably empty sector).
+            if (e.message?.contains("connect", ignoreCase = true) == true)
+                Result.Failed("connect timeout")
+            else Result.TimedOut
         } catch (_: PortalRateLimitedException) {
             Result.RateLimited
         } catch (e: InterruptedException) {

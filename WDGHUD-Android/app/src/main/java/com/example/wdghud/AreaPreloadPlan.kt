@@ -20,14 +20,27 @@ internal object AreaPreloadPlan {
     /** WDGWars rules: 120 req/min per key. Pre-load uses at most half of it. */
     const val MIN_REQUEST_GAP_MS = 1_000L
 
-    /** Background work: a slow answer is fine, so wait longer than the 5x5 does. */
-    const val READ_TIMEOUT_MS = 25_000L
+    /**
+     * Wait for an answer. The slowest real answers seen took ~10 s. Field
+     * logs (RC7/RC8) showed the SAME sectors never answering on every pass:
+     * WDGWars stalls on some empty/water sectors instead of saying "no data".
+     */
+    const val READ_TIMEOUT_MS = 15_000L
 
-    /** Cool-off after a failed request (timeout, HTTP or network error). */
+    /** Cool-off after an error answer (HTTP or network error, not a timeout). */
     const val PAUSE_AFTER_FAILURE_MS = 15_000L
 
-    /** Give up on this pass after this many failures in a row. */
+    /** Give up on this pass after this many error answers in a row. */
     const val MAX_CONSECUTIVE_FAILURES = 8
+
+    /**
+     * Give up after this many requests in a row got no answer at all
+     * (timeouts or errors). High enough that a patch of water sectors
+     * cannot end a pass; low enough to stop if WDGWars is really down.
+     */
+    const val MAX_CONSECUTIVE_NO_ANSWER = 20
+
+    enum class Outcome { ANSWERED, TIMED_OUT, FAILED }
 
     /** A pre-loaded row younger than this is not requested again. */
     const val MIN_REFRESH_AGE_MS = 3L * 60L * 60L * 1000L
@@ -35,7 +48,7 @@ internal object AreaPreloadPlan {
     /** Minimum gap between two full planning passes for the same area. */
     const val PASS_COOLDOWN_MS = 10L * 60L * 1000L
 
-    /** A sector without a record (e.g. water) is not re-requested for this long. */
+    /** A sector without a record, or that never answers (e.g. water), is not re-requested for this long. */
     const val NO_RECORD_COOLDOWN_MS = 6L * 60L * 60L * 1000L
 
     /** Restart a running pass if the GPS center moved this many sectors. */
@@ -84,9 +97,16 @@ internal object AreaPreloadPlan {
      * Pause after a request finished, before the next may start. When the
      * server is slow, slow down with it: wait at least as long as it took.
      */
-    fun pauseAfterMs(durationMs: Long, failed: Boolean): Long =
-        if (failed) PAUSE_AFTER_FAILURE_MS
-        else durationMs.coerceIn(0L, READ_TIMEOUT_MS).coerceAtLeast(MIN_REQUEST_GAP_MS)
+    fun pauseAfterMs(durationMs: Long, outcome: Outcome): Long = when (outcome) {
+        Outcome.FAILED -> PAUSE_AFTER_FAILURE_MS
+        // A probable empty sector: it already used the full timeout.
+        Outcome.TIMED_OUT -> MIN_REQUEST_GAP_MS
+        Outcome.ANSWERED -> durationMs.coerceIn(0L, READ_TIMEOUT_MS).coerceAtLeast(MIN_REQUEST_GAP_MS)
+    }
+
+    /** True when a pass should stop because WDGWars is not answering. */
+    fun shouldGiveUp(errorStreak: Int, noAnswerStreak: Int): Boolean =
+        errorStreak >= MAX_CONSECUTIVE_FAILURES || noAnswerStreak >= MAX_CONSECUTIVE_NO_ANSWER
 
     /** True when a new pass should replace or follow the previous one. */
     fun shouldStartPass(

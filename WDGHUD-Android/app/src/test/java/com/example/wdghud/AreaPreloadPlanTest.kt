@@ -50,16 +50,31 @@ class AreaPreloadPlanTest {
     }
 
     @Test fun slowServerSlowsThePreload() {
+        val answered = AreaPreloadPlan.Outcome.ANSWERED
         // Fast answer: still at least one second apart.
-        assertEquals(1_000L, AreaPreloadPlan.pauseAfterMs(200L, failed = false))
+        assertEquals(1_000L, AreaPreloadPlan.pauseAfterMs(200L, answered))
         // Slow answer: wait as long as the server took.
-        assertEquals(9_600L, AreaPreloadPlan.pauseAfterMs(9_600L, failed = false))
-        // Never longer than the read timeout for a success.
-        assertEquals(AreaPreloadPlan.READ_TIMEOUT_MS, AreaPreloadPlan.pauseAfterMs(60_000L, failed = false))
-        // Failure (e.g. timeout): fixed cool-off.
-        assertEquals(AreaPreloadPlan.PAUSE_AFTER_FAILURE_MS, AreaPreloadPlan.pauseAfterMs(25_000L, failed = true))
-        assertTrue(AreaPreloadPlan.READ_TIMEOUT_MS > 20_000L)
-        assertTrue(AreaPreloadPlan.MAX_CONSECUTIVE_FAILURES >= 8)
+        assertEquals(9_600L, AreaPreloadPlan.pauseAfterMs(9_600L, answered))
+        // Never longer than the read timeout for an answer.
+        assertEquals(AreaPreloadPlan.READ_TIMEOUT_MS, AreaPreloadPlan.pauseAfterMs(60_000L, answered))
+        // Error answer: fixed cool-off.
+        assertEquals(AreaPreloadPlan.PAUSE_AFTER_FAILURE_MS,
+            AreaPreloadPlan.pauseAfterMs(3_000L, AreaPreloadPlan.Outcome.FAILED))
+        // Timeout (probably empty sector): it already waited, so no extra pause.
+        assertEquals(AreaPreloadPlan.MIN_REQUEST_GAP_MS,
+            AreaPreloadPlan.pauseAfterMs(15_000L, AreaPreloadPlan.Outcome.TIMED_OUT))
+        // Slowest real answers seen were ~10 s.
+        assertTrue(AreaPreloadPlan.READ_TIMEOUT_MS in 12_000L..20_000L)
+    }
+
+    @Test fun waterPatchDoesNotEndThePassButADeadServerDoes() {
+        // 19 probable-empty sectors in a row: keep going.
+        assertFalse(AreaPreloadPlan.shouldGiveUp(errorStreak = 0, noAnswerStreak = 19))
+        // 20 requests with no answer at all: WDGWars is likely down.
+        assertTrue(AreaPreloadPlan.shouldGiveUp(errorStreak = 0, noAnswerStreak = 20))
+        // 8 error answers in a row still stop the pass.
+        assertFalse(AreaPreloadPlan.shouldGiveUp(errorStreak = 7, noAnswerStreak = 7))
+        assertTrue(AreaPreloadPlan.shouldGiveUp(errorStreak = 8, noAnswerStreak = 8))
     }
 
     @Test fun refreshAgeIsAtLeastThreeHours() {
