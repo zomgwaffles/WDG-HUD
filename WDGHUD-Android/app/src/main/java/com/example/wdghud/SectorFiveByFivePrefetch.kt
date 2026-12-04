@@ -160,6 +160,7 @@ internal class SectorFiveByFivePrefetch(private val context: Context) {
             return
         }
         running = true
+        PortalBusy.activityPrefetch = true
         val activity = context as? Activity
         val host = activity?.findViewById<ViewGroup>(android.R.id.content)
         if (host == null || activity.isFinishing || activity.isDestroyed) {
@@ -317,6 +318,7 @@ internal class SectorFiveByFivePrefetch(private val context: Context) {
         val elapsedMs = SystemClock.elapsedRealtime() - startedAtMs
         Log.i("WDGHUD_PREFETCH", "${if (cancel) "CANCELLED" else "FINISHED"} cached=$cached/${requiredCount} missing=${requiredCount - cached} attempted=$requestsAttempted accepted=$requestsAccepted failed=$requestsFailed retries=$totalRetries elapsedMs=$elapsedMs")
         running = false
+        PortalBusy.activityPrefetch = false
         currentCenter = null
         clearRequestTimeout()
         clearRetry()

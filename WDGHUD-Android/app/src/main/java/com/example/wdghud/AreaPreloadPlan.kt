@@ -20,6 +20,15 @@ internal object AreaPreloadPlan {
     /** WDGWars rules: 120 req/min per key. Pre-load uses at most half of it. */
     const val MIN_REQUEST_GAP_MS = 1_000L
 
+    /** Background work: a slow answer is fine, so wait longer than the 5x5 does. */
+    const val READ_TIMEOUT_MS = 25_000L
+
+    /** Cool-off after a failed request (timeout, HTTP or network error). */
+    const val PAUSE_AFTER_FAILURE_MS = 15_000L
+
+    /** Give up on this pass after this many failures in a row. */
+    const val MAX_CONSECUTIVE_FAILURES = 8
+
     /** A pre-loaded row younger than this is not requested again. */
     const val MIN_REFRESH_AGE_MS = 3L * 60L * 60L * 1000L
 
@@ -70,6 +79,14 @@ internal object AreaPreloadPlan {
         if (lastStartMs == null || nowMs < lastStartMs) return 0L
         return (MIN_REQUEST_GAP_MS - (nowMs - lastStartMs)).coerceAtLeast(0L)
     }
+
+    /**
+     * Pause after a request finished, before the next may start. When the
+     * server is slow, slow down with it: wait at least as long as it took.
+     */
+    fun pauseAfterMs(durationMs: Long, failed: Boolean): Long =
+        if (failed) PAUSE_AFTER_FAILURE_MS
+        else durationMs.coerceIn(0L, READ_TIMEOUT_MS).coerceAtLeast(MIN_REQUEST_GAP_MS)
 
     /** True when a new pass should replace or follow the previous one. */
     fun shouldStartPass(

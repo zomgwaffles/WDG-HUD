@@ -28,7 +28,9 @@ import kotlin.math.round
  * Home Wi-Fi area pre-load (21 x 21 sectors around the GPS sector).
  *
  * Runs only on an unmetered, validated network (home Wi-Fi), one request at a
- * time, at most one request per second (WDGWars limit is 120/min), and stops
+ * time, at most one request per second (WDGWars limit is 120/min), slowing
+ * down further when the server is slow, waiting while the 5x5 prefetch or
+ * lookahead is fetching (PortalBusy), and stops
  * at once on HTTP 429, on a metered network, or when the website login is
  * missing/expired. Each validated sector is written straight into the
  * cumulative SQLite history (SectorCacheStore), which the Activity and the
@@ -41,7 +43,6 @@ internal object AreaPreloader {
     private const val TAG = "WDGHUD_PRELOAD"
     private const val CHANNEL = "wdghud_preload"
     private const val NOTIF_ID = 0x5D1
-    private const val MAX_CONSECUTIVE_FAILURES = 5
 
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -138,15 +139,29 @@ internal object AreaPreloader {
             if (total == 0) return
             notify(app, "Pre-loading area · 0/$total", 0, total)
             var lastStart: Long? = null
+            var pause = 0L
             var consecutiveFailures = 0
+            var yieldLogged = false
             for ((index, id) in targets.withIndex()) {
                 if (gen != generation || Thread.currentThread().isInterrupted) { stopReason = "cancelled"; break }
+                if (pause > 0L) Thread.sleep(pause)
+                // The visible 5x5 always goes first: never keep a second
+                // portal request open while the Activity or service fetches.
+                while (PortalBusy.any && gen == generation) {
+                    if (!yieldLogged) { Log.i(TAG, "YIELD to 5x5 prefetch"); yieldLogged = true }
+                    Thread.sleep(500L)
+                }
+                yieldLogged = false
+                if (gen != generation) { stopReason = "cancelled"; break }
                 if (!onUnmeteredNetwork(app)) { stopReason = "left Wi-Fi"; break }
                 if (PortalHttpPolicy.isLimited()) { stopReason = "rate limited"; break }
                 val wait = AreaPreloadPlan.waitBeforeNextMs(lastStart, now())
                 if (wait > 0L) Thread.sleep(wait)
                 lastStart = now()
-                when (val result = fetch(id, cookies, agent)) {
+                val result = fetch(id, cookies, agent)
+                val durationMs = now() - lastStart
+                pause = AreaPreloadPlan.pauseAfterMs(durationMs, result is Result.Failed)
+                when (result) {
                     is Result.Ok -> {
                         if (gen != generation) { stopReason = "cancelled"; break }
                         SectorCacheStore.saveOne(app, cacheKey(id),
@@ -165,7 +180,7 @@ internal object AreaPreloader {
                         failed++
                         consecutiveFailures++
                         Log.w(TAG, "FAIL id=$id reason=${result.reason}")
-                        if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+                        if (consecutiveFailures >= AreaPreloadPlan.MAX_CONSECUTIVE_FAILURES) {
                             stopReason = "too many failures"; break
                         }
                     }
@@ -211,7 +226,7 @@ internal object AreaPreloader {
                 .openConnection() as HttpURLConnection
             connection.instanceFollowRedirects = false // NEVER send cookies to a redirect
             connection.connectTimeout = 8_000
-            connection.readTimeout = 10_000
+            connection.readTimeout = AreaPreloadPlan.READ_TIMEOUT_MS.toInt()
             connection.requestMethod = "GET"
             connection.setRequestProperty("Cookie", cookies)
             connection.setRequestProperty("Accept", "application/json")

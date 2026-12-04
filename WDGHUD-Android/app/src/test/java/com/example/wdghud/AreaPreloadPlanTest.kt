@@ -49,6 +49,19 @@ class AreaPreloadPlanTest {
         assertTrue(60_000L / AreaPreloadPlan.MIN_REQUEST_GAP_MS <= 60L)
     }
 
+    @Test fun slowServerSlowsThePreload() {
+        // Fast answer: still at least one second apart.
+        assertEquals(1_000L, AreaPreloadPlan.pauseAfterMs(200L, failed = false))
+        // Slow answer: wait as long as the server took.
+        assertEquals(9_600L, AreaPreloadPlan.pauseAfterMs(9_600L, failed = false))
+        // Never longer than the read timeout for a success.
+        assertEquals(AreaPreloadPlan.READ_TIMEOUT_MS, AreaPreloadPlan.pauseAfterMs(60_000L, failed = false))
+        // Failure (e.g. timeout): fixed cool-off.
+        assertEquals(AreaPreloadPlan.PAUSE_AFTER_FAILURE_MS, AreaPreloadPlan.pauseAfterMs(25_000L, failed = true))
+        assertTrue(AreaPreloadPlan.READ_TIMEOUT_MS > 20_000L)
+        assertTrue(AreaPreloadPlan.MAX_CONSECUTIVE_FAILURES >= 8)
+    }
+
     @Test fun refreshAgeIsAtLeastThreeHours() {
         assertEquals(AreaPreloadPlan.MIN_REFRESH_AGE_MS, AreaPreloadPlan.refreshAgeMs(30L * 60_000L))
         assertEquals(240L * 60_000L, AreaPreloadPlan.refreshAgeMs(240L * 60_000L))

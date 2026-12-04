@@ -358,7 +358,8 @@ class DrivingSessionService : Service() {
         val generation = ++lookaheadGeneration
         nextLookaheadAtMs = clock + 30_000L // bounded retry even on errors
         lookaheadJob = lookaheadExecutor.submit {
-            for (id in targets) {
+            PortalBusy.serviceLookahead = true
+            try { for (id in targets) {
                 if (Thread.currentThread().isInterrupted || generation != lookaheadGeneration ||
                     PortalHttpPolicy.isLimited()) break
                 val (lat, lon) = WdgWarsGrid.queryPoint(id)
@@ -419,7 +420,7 @@ class DrivingSessionService : Service() {
                 } finally {
                     connection?.disconnect()
                 }
-            }
+            } } finally { PortalBusy.serviceLookahead = false }
             main.post {
                 if (generation != lookaheadGeneration) return@post
                 val accepted = lookaheadAccepted
