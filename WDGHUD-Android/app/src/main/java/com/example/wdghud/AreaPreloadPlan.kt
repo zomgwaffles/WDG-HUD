@@ -21,11 +21,12 @@ internal object AreaPreloadPlan {
     const val MIN_REQUEST_GAP_MS = 1_000L
 
     /**
-     * Wait for an answer. The slowest real answers seen took ~10 s. Field
-     * logs (RC7/RC8) showed the SAME sectors never answering on every pass:
-     * WDGWars stalls on some empty/water sectors instead of saying "no data".
+     * Wait for an answer. RC9 field log: real answers took a median of
+     * ~10.5 s and up to ~16 s on a slow evening, so 15 s cut off real
+     * sectors. Nothing waits on the pre-load and it keeps only one request
+     * open, so it can afford to wait.
      */
-    const val READ_TIMEOUT_MS = 15_000L
+    const val READ_TIMEOUT_MS = 30_000L
 
     /** Cool-off after an error answer (HTTP or network error, not a timeout). */
     const val PAUSE_AFTER_FAILURE_MS = 15_000L
@@ -50,6 +51,20 @@ internal object AreaPreloadPlan {
 
     /** A sector without a record, or that never answers (e.g. water), is not re-requested for this long. */
     const val NO_RECORD_COOLDOWN_MS = 6L * 60L * 60L * 1000L
+
+    /**
+     * A first timeout may just be a slow server: retry the sector on a later
+     * pass after this short skip. Only a sector that times out again is
+     * treated as probably empty (NO_RECORD_COOLDOWN_MS).
+     */
+    const val FIRST_TIMEOUT_COOLDOWN_MS = 30L * 60L * 1000L
+
+    /** Skip time after a timeout; [timeoutsInARow] counts this one (1 = first). */
+    fun timeoutCooldownMs(timeoutsInARow: Int): Long =
+        if (timeoutsInARow <= 1) FIRST_TIMEOUT_COOLDOWN_MS else NO_RECORD_COOLDOWN_MS
+
+    /** True once a sector has timed out often enough to count as probably empty. */
+    fun probablyEmpty(timeoutsInARow: Int): Boolean = timeoutsInARow >= 2
 
     /** Restart a running pass if the GPS center moved this many sectors. */
     const val RECENTER_DISTANCE = 3L

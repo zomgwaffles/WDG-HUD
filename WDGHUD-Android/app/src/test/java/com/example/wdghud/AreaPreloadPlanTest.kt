@@ -60,11 +60,23 @@ class AreaPreloadPlanTest {
         // Error answer: fixed cool-off.
         assertEquals(AreaPreloadPlan.PAUSE_AFTER_FAILURE_MS,
             AreaPreloadPlan.pauseAfterMs(3_000L, AreaPreloadPlan.Outcome.FAILED))
-        // Timeout (probably empty sector): it already waited, so no extra pause.
+        // Timeout: it already waited the full timeout, so no extra pause.
         assertEquals(AreaPreloadPlan.MIN_REQUEST_GAP_MS,
-            AreaPreloadPlan.pauseAfterMs(15_000L, AreaPreloadPlan.Outcome.TIMED_OUT))
-        // Slowest real answers seen were ~10 s.
-        assertTrue(AreaPreloadPlan.READ_TIMEOUT_MS in 12_000L..20_000L)
+            AreaPreloadPlan.pauseAfterMs(30_000L, AreaPreloadPlan.Outcome.TIMED_OUT))
+        // RC9: real answers took up to ~16 s; leave plenty of room.
+        assertTrue(AreaPreloadPlan.READ_TIMEOUT_MS in 25_000L..45_000L)
+    }
+
+    @Test fun onlyARepeatedTimeoutCountsAsProbablyEmpty() {
+        // First timeout: maybe just slow, retry on a later pass.
+        assertFalse(AreaPreloadPlan.probablyEmpty(1))
+        assertEquals(30L * 60_000L, AreaPreloadPlan.timeoutCooldownMs(1))
+        // The retry falls in a later pass, never the same one.
+        assertTrue(AreaPreloadPlan.timeoutCooldownMs(1) > AreaPreloadPlan.PASS_COOLDOWN_MS)
+        // Timed out again: probably empty (water), skip 6 h.
+        assertTrue(AreaPreloadPlan.probablyEmpty(2))
+        assertEquals(AreaPreloadPlan.NO_RECORD_COOLDOWN_MS, AreaPreloadPlan.timeoutCooldownMs(2))
+        assertEquals(AreaPreloadPlan.NO_RECORD_COOLDOWN_MS, AreaPreloadPlan.timeoutCooldownMs(5))
     }
 
     @Test fun waterPatchDoesNotEndThePassButADeadServerDoes() {

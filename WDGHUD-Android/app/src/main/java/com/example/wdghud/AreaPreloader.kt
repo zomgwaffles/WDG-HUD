@@ -54,6 +54,8 @@ internal object AreaPreloader {
     private var lastSkipLogMs = 0L
     /** elapsedRealtime until which a no-record (e.g. water) sector is skipped. */
     private val noRecordUntil = ConcurrentHashMap<SectorId, Long>()
+    /** Timeouts in a row per sector; an answer clears it. */
+    private val timeoutsInARow = ConcurrentHashMap<SectorId, Int>()
 
     private fun now() = SystemClock.elapsedRealtime()
 
@@ -172,12 +174,14 @@ internal object AreaPreloader {
                         if (gen != generation) { stopReason = "cancelled"; break }
                         SectorCacheStore.saveOne(app, cacheKey(id),
                             SectorCacheStore.Entry(result.payload, result.atMs))
+                        timeoutsInARow.remove(id)
                         ok++
                         errorStreak = 0
                         noAnswerStreak = 0
                         Log.i(TAG, "OK id=$id ms=$durationMs")
                     }
                     Result.NoRecord -> {
+                        timeoutsInARow.remove(id)
                         noRecordUntil[id] = now() + AreaPreloadPlan.NO_RECORD_COOLDOWN_MS
                         noRecord++
                         errorStreak = 0
@@ -185,12 +189,17 @@ internal object AreaPreloader {
                         Log.i(TAG, "NO_RECORD id=$id ms=$durationMs")
                     }
                     Result.TimedOut -> {
-                        // Same sectors stall on every pass: treat as probably empty.
-                        noRecordUntil[id] = now() + AreaPreloadPlan.NO_RECORD_COOLDOWN_MS
+                        // First timeout: maybe just slow, retry on a later pass.
+                        // Timed out again: probably empty (water), skip longer.
+                        val count = (timeoutsInARow[id] ?: 0) + 1
+                        timeoutsInARow[id] = count
+                        val skipMs = AreaPreloadPlan.timeoutCooldownMs(count)
+                        noRecordUntil[id] = now() + skipMs
                         timedOut++
                         noAnswerStreak++
-                        Log.i(TAG, "NO_ANSWER id=$id ms=$durationMs; probably empty, skipped " +
-                            "${AreaPreloadPlan.NO_RECORD_COOLDOWN_MS / 3_600_000L} h")
+                        val verdict = if (AreaPreloadPlan.probablyEmpty(count)) "probably empty" else "slow, retry later"
+                        Log.i(TAG, "NO_ANSWER id=$id ms=$durationMs times=$count; $verdict, " +
+                            "skipped ${skipMs / 60_000L} min")
                     }
                     Result.LoginExpired -> { stopReason = "website login expired"; break }
                     Result.RateLimited -> { stopReason = "rate limited (HTTP 429)"; break }
