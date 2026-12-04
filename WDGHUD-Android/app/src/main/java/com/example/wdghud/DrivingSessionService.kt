@@ -168,6 +168,17 @@ class DrivingSessionService : Service() {
             }
         }
     }
+    /**
+     * Send the next cache packet now instead of at the next 200 ms pulse: one
+     * packet per pulse made a 25-sector refill take ~2 minutes. Still one
+     * packet in flight; driveGeo() keeps CENTER first.
+     */
+    private fun kickGeo() {
+        if (!active || activityVisible || inProgress) return
+        if (geoWarmPending && !geoQueue.active) warmFromCachedDetails()
+        driveGeo()
+    }
+
     private fun warmFromCachedDetails() {
         if (!geoCacheSupported || geoQueue.active) { geoWarmPending = true; return }
         geoWarmPending = false
@@ -943,6 +954,7 @@ class DrivingSessionService : Service() {
             main.post {
                 if (gatt !== link) return@post
                 pendingWrite = false
+                if (status == BluetoothGatt.GATT_SUCCESS && geoQueue.active) kickGeo()
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     abort("BLE write failed $status")
                     bleRetry.fail(now())
@@ -1055,7 +1067,7 @@ class DrivingSessionService : Service() {
                 "cacheVisible=${acknowledged?.let { c -> WdgWarsGrid.window(c, 1).count { hasCachedSector(it, now()) } } ?: 0}/9")
             return
         }
-        if (geoQueue.accept(message)) return
+        if (geoQueue.accept(message)) { kickGeo(); return }
         if (onOperatorProfileMessage(message)) return
         if (onTeamMessage(message)) return
         if (message.startsWith("CAPS,") || (watchCapsState == "PROBING" && message == "ERR:UNKNOWN_COMMAND")) {

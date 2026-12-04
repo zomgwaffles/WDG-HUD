@@ -281,6 +281,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Run the geo pump now instead of at its next 120 ms tick. A saved sector
+     * is one BLE packet per AP level, each ACKed; waiting a tick per packet
+     * made a 25-sector refill after reconnect take ~2 minutes (field log
+     * 2026-12-04). Still one packet in flight; CENTER keeps priority.
+     */
+    private fun kickGeoPump() {
+        if (isDestroyed) return
+        cellHandler.removeCallbacks(geoPump)
+        cellHandler.post(geoPump)
+    }
+
     private val geoPump = object : Runnable {
         override fun run() {
             val clock = android.os.SystemClock.elapsedRealtime()
@@ -1508,6 +1520,7 @@ class MainActivity : ComponentActivity() {
                 if (gatt !== watchGatt) return@runOnUiThread
                 writePending = false
                 writeStartedAtMs = 0L
+                if (geoPackets.active) kickGeoPump()
                 if (statusCode != BluetoothGatt.GATT_SUCCESS) {
                     Log.e(TAG, "BLE write failed: $statusCode; restarting link")
                     status = "BLE write failed: $statusCode"
@@ -1584,7 +1597,7 @@ class MainActivity : ComponentActivity() {
                 Log.i("WDGHUD_GEO", "G5A40 WATCH_ACK_CENTER=$lastAcknowledgedCenter status=$message desired=$desiredWatchCenter")
                 return@runOnUiThread
             }
-            if (geoPackets.accept(message)) return@runOnUiThread
+            if (geoPackets.accept(message)) { kickGeoPump(); return@runOnUiThread }
             if (onOperatorProfileMessage(message)) return@runOnUiThread
             if (onTeamMessage(message)) return@runOnUiThread
             if (message.startsWith("CAPS,") || (watchCapsState == "PROBING" && message == "ERR:UNKNOWN_COMMAND")) {
