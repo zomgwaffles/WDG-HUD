@@ -435,6 +435,8 @@ class DrivingSessionService : Service() {
 
     private fun tickLookahead() {
         if (activityVisible || !active) return
+        // Home Wi-Fi 21x21 area pre-load; no-op unless due and on Wi-Fi.
+        AreaPreloader.onCenter(this, desiredWatchCenter)
         val clock = now()
         if (clock - lastLookaheadPlanAtMs < 2_000L) return
         lastLookaheadPlanAtMs = clock
@@ -1742,6 +1744,7 @@ class DrivingSessionService : Service() {
     }
     private fun shutdown() {
         stopBackgroundLookahead()
+        AreaPreloader.stop("session stopped")
         active = false
         main.removeCallbacks(pulse)
         main.removeCallbacks(teamBackgroundRefresh)

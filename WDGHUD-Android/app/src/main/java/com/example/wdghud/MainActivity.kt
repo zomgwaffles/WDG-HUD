@@ -528,6 +528,8 @@ class MainActivity : ComponentActivity() {
                 // Use the same canonical global sector ID as the background service.
                 // A busy transfer never commits a new sector, so movement is retried.
                 val cell = anchorRegistry.locate(fix.latitude, fix.longitude)
+                // Home Wi-Fi 21x21 area pre-load; no-op unless due and on Wi-Fi.
+                AreaPreloader.onCenter(this@MainActivity, cell)
                 if (cell != null && cell != lastGpsCell) {
                     // G5A38.3: CENTER is sent by geoPump from the GPS callback.
                     // Do not start an API scan while the watch can recenter from
