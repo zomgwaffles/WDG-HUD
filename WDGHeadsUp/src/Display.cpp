@@ -13,6 +13,7 @@
 #include "GeoSectorCache.h"
 #include "GeoSectorCache.h"
 #include "IdleAudio.h"
+#include "GangNameLayout.h"
 
 extern int getScanProgress();
 extern bool live3x3Data;
@@ -1482,50 +1483,25 @@ void drawCardScreen() {
   // -> profile status -> unchanged Wi-Fi / BLE / TOTAL / BADGES sections.
   // Built-in Arduino font is the existing dotted/pixel font used by the HUD.
   const char* gang = operatorProfile.valid ? operatorProfile.gang : "--";
-  const size_t gangLength = strlen(gang);
-  size_t split = 0;
-  int gangTextSize = 2;
   constexpr size_t maxCharsSize2 = 27; // 324 px; inside the side rails.
   constexpr size_t maxCharsSize1 = 54; // Same 324 px at the smaller size.
-
-  auto balancedWordSplit = [&](size_t maxChars) -> size_t {
-    size_t best = 0;
-    size_t bestDifference = gangLength + 1;
-    for (size_t i = 1; i + 1 < gangLength; ++i) {
-      if (gang[i] != ' ' || gang[i - 1] == ' ') continue;
-      size_t secondStart = i + 1;
-      while (secondStart < gangLength && gang[secondStart] == ' ') ++secondStart;
-      if (secondStart == gangLength) continue;
-      const size_t secondLength = gangLength - secondStart;
-      if (i > maxChars || secondLength > maxChars) continue;
-      const size_t diff = i > secondLength ? i - secondLength : secondLength - i;
-      if (!best || diff < bestDifference) {
-        best = i;
-        bestDifference = diff;
-      }
-    }
-    return best;
-  };
-
-  if (gangLength > 16) {
-    split = balancedWordSplit(maxCharsSize2);
-    if (!split) {
-      gangTextSize = 1;
-      split = balancedWordSplit(maxCharsSize1);
-    }
-  }
-  if (!split && gangLength > maxCharsSize2) gangTextSize = 1;
+  // H2: shared, tested layout (see GangNameLayout.h). Long names with no
+  // usable word break now split onto two size-1 lines instead of running
+  // off both edges of the 410 px panel.
+  const wdg::GangNameLayout layout =
+      wdg::layoutGangName(gang, maxCharsSize2, maxCharsSize1);
+  const int gangTextSize = layout.textSize;
 
   char firstLine[97] = {};
-  const char* line1 = gang;
+  char secondLine[97] = {};
+  memcpy(firstLine, gang, layout.line1Len);
+  firstLine[layout.line1Len] = '\0';
+  const char* line1 = firstLine;
   const char* line2 = nullptr;
-  if (split) {
-    memcpy(firstLine, gang, split);
-    firstLine[split] = '\0';
-    line1 = firstLine;
-    const char* next = gang + split + 1;
-    while (*next == ' ') ++next;
-    line2 = next;
+  if (layout.twoLines()) {
+    memcpy(secondLine, gang + layout.line2Start, layout.line2Len);
+    secondLine[layout.line2Len] = '\0';
+    line2 = secondLine;
   }
 
   gfx->setTextWrap(false);
