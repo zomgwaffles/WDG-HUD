@@ -295,9 +295,49 @@ class MainActivity : ComponentActivity() {
         cellHandler.post(geoPump)
     }
 
+    // Phone HUD mirror: recompose the 3x3 status grid twice a second.
+    private var mirrorTick by mutableStateOf(0L)
+
+    private fun phoneHudTiles(): List<PhoneHudMirror.Tile>? {
+        val center = desiredWatchCenter ?: return null
+        val now = android.os.SystemClock.elapsedRealtime()
+        val inFlight = fiveByFivePrefetch.inFlight
+        return PhoneHudMirror.tiles(center, now, detailCacheTtlMs,
+            record = { id ->
+                val (lat, lon) = WdgWarsGrid.queryPoint(id)
+                detailCache[detailCacheKey(lat, lon)]?.let { cached ->
+                    val total = try { org.json.JSONObject(cached.payload).optLong("total", -1L) }
+                        catch (_: Exception) { -1L }
+                    if (total >= 0L) PhoneHudMirror.Record(total, cached.fetchedAtMs) else null
+                }
+            },
+            fetching = { it == inFlight },
+            onWatch = { id ->
+                ready && geoCacheSupported && run {
+                    val (lat, lon) = WdgWarsGrid.queryPoint(id)
+                    val cached = detailCache[detailCacheKey(lat, lon)] ?: return@run false
+                    val (gang, color) = territoryForCache[id] ?: (null to null)
+                    !geoPackets.needsDelivery(id, cached.payload, gang, color)
+                }
+            },
+            sending = { ready && geoPackets.isQueued(it) })
+    }
+
+    private fun watchCenterText(): String {
+        val gps = desiredWatchCenter ?: return "WAITING FOR GPS"
+        val watch = lastAcknowledgedCenter
+        return when {
+            !ready -> "WATCH NOT CONNECTED"
+            watch == gps -> "WATCH FOLLOWING GPS · ${gps.north},${gps.east}"
+            watch == null -> "WATCH NOT CENTERED YET · GPS ${gps.north},${gps.east}"
+            else -> "WATCH AT ${watch.north},${watch.east} · GPS ${gps.north},${gps.east}"
+        }
+    }
+
     private val geoPump = object : Runnable {
         override fun run() {
             val clock = android.os.SystemClock.elapsedRealtime()
+            if (clock - mirrorTick >= 500L) mirrorTick = clock
             if (awaitingCenter != null && clock - centerSentAtMs > 6000L) awaitingCenter = null
             // Local GPS math runs independently of network transfer progress.
             if (activityHasFocusForBle && desiredWatchCenter != null &&
@@ -2793,11 +2833,30 @@ class MainActivity : ComponentActivity() {
         nextPrefetchRetryAtMs = 0L
         startGps() // idempotent; also resumes location after Activity returns
         if (drivingSessionActive) {
-            startService(android.content.Intent(this, DrivingSessionService::class.java)
-                .setAction(DrivingSessionService.ACTION_UI_ACTIVE))
+            // Android 12+ refuses startService() while the app is not yet in
+            // the foreground (e.g. started with the screen off) and throws.
+            // Retry from onResume instead of crashing the app.
+            uiActivePending = !sendServiceAction(DrivingSessionService.ACTION_UI_ACTIVE)
             // Reclaim the BLE link after service gives it up.
             cellHandler.postDelayed({ if (!ready && !scanning) startScanning(autoConnect = true) }, 1800L)
         }
+    }
+
+    private var uiActivePending = false
+
+    override fun onResume() {
+        super.onResume()
+        if (uiActivePending && drivingSessionActive)
+            uiActivePending = !sendServiceAction(DrivingSessionService.ACTION_UI_ACTIVE)
+    }
+
+    /** startService() that reports refusal instead of throwing. */
+    private fun sendServiceAction(action: String): Boolean = try {
+        startService(android.content.Intent(this, DrivingSessionService::class.java).setAction(action))
+        true
+    } catch (e: IllegalStateException) { // BackgroundServiceStartNotAllowedException on API 31+
+        Log.w("WDGHUD_SESSION", "Service action $action refused: ${e.javaClass.simpleName}")
+        false
     }
 
     override fun onStop() {
@@ -2821,8 +2880,8 @@ class MainActivity : ComponentActivity() {
             if (e3Phase != "idle") finishCellTransfer("Activity hidden // transfer deferred to driving service")
             scanAnnouncePending = false
             cellHandler.removeCallbacks(scanAnnouncePump)
-            startService(android.content.Intent(this, DrivingSessionService::class.java)
-                .setAction(DrivingSessionService.ACTION_UI_HIDDEN))
+            uiActivePending = false
+            sendServiceAction(DrivingSessionService.ACTION_UI_HIDDEN)
         }
         // Foreground Activity no longer owns location. Driving service takes
         // over when active; cached watch data is never changed here.
@@ -2986,6 +3045,25 @@ class MainActivity : ComponentActivity() {
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        HudPanel("PHONE HUD / WATCH MIRROR", "3×3", HudCyan) {
+                            @Suppress("UNUSED_VARIABLE") val tick = mirrorTick
+                            HudReadout("GRID", watchCenterText(),
+                                if (ready && lastAcknowledgedCenter == desiredWatchCenter) HudGreen else HudYellow)
+                            Spacer(Modifier.height(10.dp))
+                            val tiles = phoneHudTiles()
+                            if (tiles == null) {
+                                Text("Waiting for a GPS fix", color = HudMuted,
+                                    fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                            } else {
+                                PhoneHudGrid(tiles)
+                                Spacer(Modifier.height(8.dp))
+                                Text(PhoneHudMirror.summary(tiles), color = HudText,
+                                    fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                                Spacer(Modifier.height(6.dp))
+                                PhoneHudLegend()
+                            }
+                        }
+
                         if (websiteLoginVerified && profileCardUrl.isNotEmpty()) {
                             HudPanel("OPERATOR PROFILE", "00", HudGreen) {
                                 key(profileCardUrl) {

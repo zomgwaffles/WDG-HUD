@@ -131,6 +131,8 @@ internal class SectorFiveByFivePrefetch(private val context: Context) {
     }
 
     val active: Boolean get() = running
+    /** Sector being requested from WDGWars right now (phone HUD mirror). */
+    val inFlight: SectorId? get() = if (running) pending?.id else null
 
     fun start(
         center: SectorId,

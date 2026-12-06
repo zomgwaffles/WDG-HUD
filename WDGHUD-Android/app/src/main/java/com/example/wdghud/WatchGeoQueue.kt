@@ -20,6 +20,9 @@ internal class WatchGeoQueue {
     private fun version(json: String, gang: String?, color: String?) =
         json + "\u0000" + (gang ?: "") + "\u0000" + (color ?: "")
 
+    /** True while this sector is queued or mid-transfer to the watch. */
+    fun isQueued(id: SectorId): Boolean = queuedVersions.any { it.first == id }
+
     fun needsDelivery(id: SectorId, json: String, gang: String? = null, color: String? = null): Boolean =
         deliveredVersions[id] != version(json, gang, color)
 
