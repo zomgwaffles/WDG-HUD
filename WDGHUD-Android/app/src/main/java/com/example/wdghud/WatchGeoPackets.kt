@@ -8,11 +8,21 @@ import org.json.JSONObject
  *  Gang metadata comes from the authenticated territory response where available.
  */
 internal object WatchGeoPackets {
+    /** Watch command buffer is 112 bytes incl. NUL; leave margin. */
+    const val MAX_PACKED_LENGTH = 104
+    /** Must not exceed wdg::kMaxPackedLevels in the firmware. */
+    const val MAX_PACKED_PAIRS = 32
+
+    /**
+     * [packed]: send AP levels as K,P,<lvl>,<n>,<lvl>,<n>... (H7.5 firmware,
+     * confirmed by GeoPackProbe) instead of one ACKed K,R per level.
+     */
     fun build(
         id: SectorId,
         rawJson: String,
         gangName: String? = null,
-        officialColor: String? = null
+        officialColor: String? = null,
+        packed: Boolean = false
     ): List<String>? {
         return try {
         val data = JSONObject(rawJson)
@@ -59,13 +69,37 @@ internal object WatchGeoPackets {
         buildList {
             add("K,B,${id.north},${id.east},$total,${color.toString(16).padStart(4, '0')}")
             chunks.forEachIndexed { part, text -> add("K,N,$part,${chunks.size},$text") }
-            hist.forEach { (level, count) -> add("K,R,$level,$count") }
+            if (packed) addAll(packLevels(hist))
+            else hist.forEach { (level, count) -> add("K,R,$level,$count") }
             add("K,E")
         }
     } catch (_: Exception) { null }
     }
 
+    /** Greedy split of the level histogram into K,P packets within the limits. */
+    fun packLevels(hist: Map<Int, Int>): List<String> {
+        val out = mutableListOf<String>()
+        val current = StringBuilder()
+        var pairs = 0
+        hist.forEach { (level, count) ->
+            val pair = "$level,$count"
+            val grown = if (pairs == 0) "K,P,".length + pair.length
+                else current.length + 1 + pair.length
+            if (pairs > 0 && (grown > MAX_PACKED_LENGTH || pairs >= MAX_PACKED_PAIRS)) {
+                out += current.toString()
+                current.setLength(0)
+                pairs = 0
+            }
+            if (pairs == 0) current.append("K,P,") else current.append(',')
+            current.append(pair)
+            pairs++
+        }
+        if (pairs > 0) out += current.toString()
+        return out
+    }
+
     fun expectedAck(packet: String): String = when {
+        packet.startsWith("K,P,") -> "KP:OK"
         packet.startsWith("K,B,") -> "KB:OK"
         packet.startsWith("K,N,") -> "KN:OK"
         packet.startsWith("K,R,") -> "KR:OK"

@@ -23,7 +23,11 @@ internal class WatchGeoQueue {
     fun needsDelivery(id: SectorId, json: String, gang: String? = null, color: String? = null): Boolean =
         deliveredVersions[id] != version(json, gang, color)
 
-    fun enqueue(items: Map<SectorId, String>, meta: (SectorId) -> Pair<String?, String?> = { null to null }) {
+    fun enqueue(
+        items: Map<SectorId, String>,
+        packed: Boolean = false,
+        meta: (SectorId) -> Pair<String?, String?> = { null to null }
+    ) {
         if (active) return // Never interrupt a sector transaction mid-flight.
         packets.clear()
         queuedVersions.clear()
@@ -32,7 +36,7 @@ internal class WatchGeoQueue {
             val (gang, color) = meta(id)
             val v = version(json, gang, color)
             if (deliveredVersions[id] != v) {
-                WatchGeoPackets.build(id, json, gang, color)?.let { chunk ->
+                WatchGeoPackets.build(id, json, gang, color, packed)?.let { chunk ->
                     packets.addAll(chunk)
                     queuedVersions.add(id to v)
                 }

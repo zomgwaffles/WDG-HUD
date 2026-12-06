@@ -16,6 +16,7 @@
 #include "SectorModel.h"
 #include "LastGoodStore.h"
 #include "GeoSectorCache.h"
+#include "GeoPackedLevels.h"
 #include "Display.h"
 #include "ViewportTransaction.h"
 #include <limits>
@@ -288,6 +289,11 @@ class CommandCallbacks : public NimBLECharacteristicCallbacks {
       staleIntervalSyncPending = true;
       // G4B capability discovery: never mutates the legacy snapshot or GPS state.
       response->setValue("CAPS,3,VIEW,ATOMIC,GANG,GANG96,GEO25,ACCOUNT1");
+    } else if (command == wdg::kGeoPackQuery) {
+      // H7.5: separate query, so the CAPS reply that existing Android builds
+      // match exactly stays unchanged. Older firmware answers
+      // ERR:UNKNOWN_COMMAND and the phone keeps one K,R per level.
+      response->setValue(wdg::kGeoPackReply);
     } else if (command.compare(0, 6, "OWNER,") == 0) {
       if (command.size() != 38 || !ownerQueue) {
         response->setValue("OWNER:INVALID");
@@ -992,6 +998,8 @@ void pollBle() {
         ack=geoCacheName(part,parts,cmd+used) ? "KN:OK":"KN:INVALID";
       } else if (std::sscanf(cmd,"K,R,%d,%d%n",&level,&count,&used)==2 && used==len) {
         ack=geoCacheRaw(level,count) ? "KR:OK":"KR:INVALID";
+      } else if (std::strncmp(cmd,"K,P,",4)==0) {
+        ack=geoCacheRawPacked(cmd+4) ? "KP:OK":"KP:INVALID";
       } else if (std::strcmp(cmd,"K,E")==0) {
         ack=geoCacheCommit() ? "KE:OK":"KE:INVALID";
       } else if (std::strcmp(cmd,"K,A")==0) {

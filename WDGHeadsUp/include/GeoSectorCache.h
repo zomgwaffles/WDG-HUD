@@ -20,6 +20,8 @@ void tickGeoSectorCache();
 bool geoCacheBegin(int32_t north, int32_t east, int32_t total, uint16_t color);
 bool geoCacheName(int part, int parts, const char* text);
 bool geoCacheRaw(int level, int count);
+// H7.5: all pairs of one K,P packet, applied together or not at all.
+bool geoCacheRawPacked(const char* list);
 bool geoCacheCommit();
 void geoCacheAbort();
 

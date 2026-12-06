@@ -125,6 +125,7 @@ class DrivingSessionService : Service() {
     // G5A38 watch-first geographic cache, independent of API scan state.
     private var geoCacheSupported = false
     private val geoQueue = WatchGeoQueue()
+    private val geoPack = GeoPackProbe()
     private val geoRetry = RecoveryBackoff(listOf(5_000L, 15_000L, 30_000L, 60_000L))
     private var desiredWatchCenter: SectorId? = null
     private val offlineSectorTracker = OfflineSectorTracker()
@@ -180,7 +181,8 @@ class DrivingSessionService : Service() {
     }
 
     private fun warmFromCachedDetails() {
-        if (!geoCacheSupported || geoQueue.active) { geoWarmPending = true; return }
+        // Wait for the GEOPACK? answer so even the first sectors go packed.
+        if (!geoCacheSupported || geoQueue.active || geoPack.pending) { geoWarmPending = true; return }
         geoWarmPending = false
         val center = desiredWatchCenter ?: lastSector ?: return
         val records = linkedMapOf<SectorId, String>()
@@ -198,7 +200,7 @@ class DrivingSessionService : Service() {
         }
         geoWarmPending = sorted.size > records.size
         if (records.isNotEmpty()) {
-            geoQueue.enqueue(records) { id -> territoryForCache[id] ?: (null to null) }
+            geoQueue.enqueue(records, geoPack.supported) { id -> territoryForCache[id] ?: (null to null) }
             log("G5A40 WATCH_REFILL queued=${records.size} remaining=${sorted.size - records.size} center=$center")
         }
     }
@@ -932,6 +934,7 @@ class DrivingSessionService : Service() {
                 lastCenterAck = null
                 lastCenterMiss = null
                 geoQueue.resetRemoteState()
+                geoPack.reset()
                 capsSinceMs = now()
                 capsProbeAtMs = capsSinceMs + 500L
                 lastClockSyncSentAt = 0L  // new GATT connection
@@ -1022,6 +1025,11 @@ class DrivingSessionService : Service() {
         val isPong = linkHealth.onResponse(now(), message)
         if (isPong) {
             log("G5A43 HEARTBEAT_PONG owner=service rttMs=${linkHealth.lastPongRttMs}")
+            return
+        }
+        if (geoPack.onResponse(message)) {
+            log("H7.5 GEOPACK ${geoPack.state}")
+            geoWarmPending = true
             return
         }
         StaleIntervalSettings.applyWatchMessage(this, message)?.let { minutes ->
@@ -1182,6 +1190,10 @@ class DrivingSessionService : Service() {
                         }
                     }
                 }
+                // H7.5: one GEOPACK? per connection, after CAPS is settled.
+                geoPack.tick(now())
+                if (geoCacheSupported && geoPack.shouldSend && !inProgress &&
+                    send(GeoPackProbe.QUERY)) geoPack.sent(now())
                 driveGeo()
                 tickLookahead()
                 if (inProgress) driveTransfer()
@@ -1752,6 +1764,7 @@ class DrivingSessionService : Service() {
         lastCenterAck = null
         lastCenterMiss = null
         geoQueue.resetRemoteState()
+        geoPack.reset()
         geoRetry.succeed() // new link retries from saved, validated sector data
         if (inProgress) abort("BLE disconnected")
     }

@@ -7,6 +7,7 @@
 #include <cstring>
 #include <vector>
 #include "GeoSectorCache.h"
+#include "GeoPackedLevels.h"
 #include "BleTransport.h"
 #include "LastGoodStore.h"
 
@@ -345,6 +346,16 @@ bool geoCacheName(int part,int parts,const char* text) {
 bool geoCacheRaw(int level,int count) {
   if(!pendingActive||level<1||level>255||count<=0||pending.raw[level])return false;
   pending.raw[level]=count;pendingUpdatedMs=millis();return true;
+}
+bool geoCacheRawPacked(const char* list) {
+  if(!pendingActive) return false;
+  wdg::PackedLevels packed;
+  if(!wdg::parsePackedLevels(list,packed)) return false;
+  // Same rule as K,R: a level may be set only once per sector transaction.
+  for(int i=0;i<packed.count;++i) if(pending.raw[packed.level[i]]) return false;
+  for(int i=0;i<packed.count;++i) pending.raw[packed.level[i]]=packed.apCount[i];
+  pendingUpdatedMs=millis();
+  return true;
 }
 bool geoCacheCommit() {
   if(!pendingActive) return false;

@@ -235,6 +235,7 @@ class MainActivity : ComponentActivity() {
     private var pendingGridCenter: SectorId? = null
     private var geoCacheSupported = false
     private val geoPackets = WatchGeoQueue()
+    private val geoPack = GeoPackProbe()
     private val geoRetry = RecoveryBackoff(listOf(5_000L, 15_000L, 30_000L, 60_000L))
     private var desiredWatchCenter: SectorId? = null
     private val offlineSectorTracker = OfflineSectorTracker()
@@ -260,7 +261,8 @@ class MainActivity : ComponentActivity() {
     private var lastPrefetchPlanAtMs = 0L
 
     private fun queueCachedWatchSectors() {
-        if (!geoCacheSupported || geoPackets.active) { warmWatchCachePending = true; return }
+        // Wait for the GEOPACK? answer so even the first sectors go packed.
+        if (!geoCacheSupported || geoPackets.active || geoPack.pending) { warmWatchCachePending = true; return }
         val center = desiredWatchCenter ?: return
         val records = linkedMapOf<SectorId, String>()
         val ordered = MovingWindowPriority.ordered(center, prefetchPreviousCenter) { id ->
@@ -276,7 +278,7 @@ class MainActivity : ComponentActivity() {
         }
         warmWatchCachePending = ordered.size > records.size
         if (records.isNotEmpty()) {
-            geoPackets.enqueue(records) { id -> territoryForCache[id] ?: (null to null) }
+            geoPackets.enqueue(records, geoPack.supported) { id -> territoryForCache[id] ?: (null to null) }
             Log.i("WDGHUD_GEO", "WATCH_REFILL queued=${records.size} remaining=${ordered.size - records.size} center=$center")
         }
     }
@@ -319,6 +321,10 @@ class MainActivity : ComponentActivity() {
                     Log.i("WDGHUD_GEO", "WATCH_SEND_CENTER=$center previousAck=$lastAcknowledgedCenter")
                 }
             } else if (idleBle && awaitingCenter == null) {
+                // H7.5: one GEOPACK? per connection, after CAPS is settled.
+                geoPack.tick(clock)
+                if (geoPack.shouldSend && !writePending && writeCommand(GeoPackProbe.QUERY))
+                    geoPack.sent(clock)
                 if (warmWatchCachePending && !geoPackets.active) queueCachedWatchSectors()
                 if (!geoPackets.active && geoPackets.lastError != null &&
                     geoRetry.canAttempt(clock)) {
@@ -1557,6 +1563,11 @@ class MainActivity : ComponentActivity() {
                 return@runOnUiThread
             }
             responseText = message
+            if (geoPack.onResponse(message)) {
+                Log.i("WDGHUD_GEO", "H7.5 GEOPACK ${geoPack.state}")
+                warmWatchCachePending = true
+                return@runOnUiThread
+            }
             StaleIntervalSettings.applyWatchMessage(this@MainActivity, message)?.let { minutes ->
                 // Re-evaluate the current 25-sector window with the new age;
                 // retain cached records and their original successful timestamps.
@@ -1726,6 +1737,7 @@ class MainActivity : ComponentActivity() {
             watchFullSectorNamesSupported = false
             geoCacheSupported = false
             geoPackets.resetRemoteState()
+            geoPack.reset()
             geoRetry.succeed() // next GATT session can refill from saved records
             awaitingCenter = null
             lastAcknowledgedCenter = null
