@@ -3062,21 +3062,11 @@ class MainActivity : ComponentActivity() {
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        HudPanel("DRIVING SESSION", "01", HudBlue) {
-                            Text(
-                                if (drivingSessionActive) "SESSION ACTIVE" else "SESSION INACTIVE",
-                                color = if (drivingSessionActive) HudGreen else HudMuted,
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "BACKGROUND GPS RELAY / WATCH LINK",
-                                color = HudMuted,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp
-                            )
-                            Spacer(Modifier.height(12.dp))
+                        // State lives in the header; green while a session runs.
+                        HudPanel(
+                            if (drivingSessionActive) "DRIVING SESSION // ACTIVE" else "DRIVING SESSION // INACTIVE",
+                            "01", if (drivingSessionActive) HudGreen else HudBlue
+                        ) {
                             HudAction(
                                 label = if (drivingSessionActive) "STOP DRIVING SESSION" else "START DRIVING SESSION",
                                 destructive = drivingSessionActive
