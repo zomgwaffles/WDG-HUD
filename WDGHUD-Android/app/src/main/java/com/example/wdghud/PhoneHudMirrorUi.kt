@@ -36,6 +36,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
 import com.example.wdghud.PhoneHudMirror as M
 
@@ -58,12 +59,15 @@ internal fun PhoneHudPanel(tiles25: List<M.Tile>?, heading: Int) {
             HudChip("5×5", five && intelSlot < 0) { five = true; intelSlot = -1 }
         }
         Spacer(Modifier.height(12.dp))
-        Canvas(Modifier.fillMaxWidth().aspectRatio(WATCH_W / WATCH_H)
+        // The app already shows "WDG // HUD", so the grids skip the watch title
+        // strip; every watch coordinate below it is unchanged.
+        val cropTop = if (intelSlot >= 0) 0f else GRID_CROP_TOP
+        Canvas(Modifier.fillMaxWidth().aspectRatio(WATCH_W / (WATCH_H - cropTop))
             .pointerInput(five, intelSlot, tiles25 != null) {
                 detectTapGestures { tap ->
                     val k = size.width / WATCH_W
                     val x = tap.x / k
-                    val y = tap.y / k
+                    val y = tap.y / k + cropTop
                     intelSlot = when {
                         intelSlot >= 0 -> -1
                         tiles25 == null -> -1
@@ -72,11 +76,12 @@ internal fun PhoneHudPanel(tiles25: List<M.Tile>?, heading: Int) {
                     }
                 }
             }) {
-            when {
+            drawRect(Color(M.argb(M.BG)))
+            translate(top = -cropTop * size.width / WATCH_W) { when {
                 intelSlot >= 0 -> drawIntel(tiles25?.getOrNull(intelSlot) ?: M.Tile(available = false))
                 five -> draw5x5(tiles25)
                 else -> draw3x3(tiles25?.let { t -> List(9) { t[(it / 3 + 1) * 5 + it % 3 + 1] } }, heading)
-            }
+            } }
         }
     }
 }
@@ -114,8 +119,7 @@ private fun hit5x5(x: Float, y: Float): Int {
 private fun DrawScope.draw3x3(tiles: List<M.Tile>?, heading: Int) {
     val k = size.width / WATCH_W
     drawRect(Color(M.argb(M.BG)))
-    // Header: "WDG // HUD", cyan, built-in font size 3, centered at y=7.
-    watchText("WDG // HUD", 3, M.CYAN_AP, k, centerIn = 0f to WATCH_W, y = 7f)
+    // No "WDG // HUD" title on the phone (cropped off; the app header has it).
 
     val xs = floatArrayOf(17f, 147f, 277f)
     val ys = floatArrayOf(84f, 202f, 320f)
@@ -142,6 +146,8 @@ private fun DrawScope.draw3x3(tiles: List<M.Tile>?, heading: Int) {
 
 private const val WATCH_W = 410f
 private const val WATCH_H = 490f
+/** Watch title strip above the grids (tiles start at y=84), left off on the phone. */
+private const val GRID_CROP_TOP = 74f
 
 private val monoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.MONOSPACE }
 
@@ -227,7 +233,6 @@ private fun DrawScope.paletteAndFooter(k: Float, footer: String?) {
 private fun DrawScope.draw5x5(tiles: List<M.Tile>?) {
     val k = size.width / WATCH_W
     drawRect(Color(M.argb(M.BG)))
-    watchText("WDG // HUD", 3, M.CYAN_AP, k, centerIn = 0f to WATCH_W, y = 7f)
     val w = 68f
     val h = 61f
     for (slot in 0 until 25) {
