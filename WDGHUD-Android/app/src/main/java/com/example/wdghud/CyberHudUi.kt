@@ -48,7 +48,7 @@ internal val HudMuted = Color(0xFF8DA9B1)
 internal val HudBorder = Color(0xFF24505A)
 
 @Composable
-internal fun HudAppHeader(connected: Boolean) {
+internal fun HudAppHeader(connected: Boolean, gpsFix: Boolean = false, driving: Boolean = false) {
     val statusColor = if (connected) HudGreen else HudRed
     Column(
         modifier = Modifier
@@ -74,6 +74,14 @@ internal fun HudAppHeader(connected: Boolean) {
             Spacer(Modifier.width(7.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Driving session wheel only while a session runs; GPS pin
+                    // green with a fix, red without one.
+                    if (driving) {
+                        SteeringWheelIcon(HudGreen, Modifier.size(18.dp))
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    GpsPinIcon(if (gpsFix) HudGreen else HudRed, Modifier.size(width = 14.dp, height = 18.dp))
+                    Spacer(Modifier.width(12.dp))
                     Box(Modifier.size(7.dp).background(statusColor, CircleShape))
                     Spacer(Modifier.width(5.dp))
                     Text(
@@ -199,5 +207,40 @@ internal fun HudSecondaryAction(label: String, onClick: () -> Unit) {
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
     ) {
         Text(label, fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** Map pin: filled teardrop with a hollow centre. */
+@Composable
+private fun GpsPinIcon(color: Color, modifier: Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val r = w * 0.48f
+        val cx = w / 2f
+        val cy = r + h * 0.02f
+        val pin = androidx.compose.ui.graphics.Path().apply {
+            arcTo(androidx.compose.ui.geometry.Rect(cx - r, cy - r, cx + r, cy + r), 150f, 240f, false)
+            lineTo(cx, h)
+            close()
+        }
+        drawPath(pin, color)
+        drawCircle(HudBackground, radius = r * 0.42f, center = androidx.compose.ui.geometry.Offset(cx, cy))
+    }
+}
+
+/** Steering wheel: rim, hub and three spokes (left, right, down). */
+@Composable
+private fun SteeringWheelIcon(color: Color, modifier: Modifier) {
+    Canvas(modifier) {
+        val c = center
+        val stroke = size.minDimension * 0.13f
+        val rim = size.minDimension / 2f - stroke / 2f
+        drawCircle(color, radius = rim, center = c,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke))
+        drawCircle(color, radius = rim * 0.3f, center = c)
+        drawLine(color, androidx.compose.ui.geometry.Offset(c.x - rim, c.y),
+            androidx.compose.ui.geometry.Offset(c.x + rim, c.y), strokeWidth = stroke)
+        drawLine(color, c, androidx.compose.ui.geometry.Offset(c.x, c.y + rim), strokeWidth = stroke)
     }
 }

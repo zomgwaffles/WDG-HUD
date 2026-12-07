@@ -3054,7 +3054,7 @@ class MainActivity : ComponentActivity() {
                         .safeDrawingPadding()
                 ) {
                     // FIX: pinned above ALL other controls, including the profile card.
-                    HudAppHeader(connected = ready)
+                    HudAppHeader(connected = ready, gpsFix = gpsActive, driving = drivingSessionActive)
 
                     Column(
                         modifier = Modifier.weight(1f)
