@@ -198,38 +198,4 @@ internal object PhoneHudMirror {
     )
     val ARROW_CENTER_X = intArrayOf(207, 272, 272, 272, 207, 142, 142, 142)
     val ARROW_CENTER_Y = intArrayOf(195, 195, 254, 313, 313, 313, 254, 195)
-
-    // ---- GANG / MEMBERS (Display.cpp drawTeamScreen, drawMembersScreen) ----
-
-    /** teamNumber(): negative = unknown, drawn as "--". */
-    fun teamNumber(value: Long): String = if (value < 0) "--" else value.toString()
-
-    /** Gang name colour as the watch gets it: #RRGGBB -> RGB565, cyan when none. */
-    fun teamColor565(hex: String): Int {
-        if (!Regex("^#[0-9A-Fa-f]{6}$").matches(hex)) return CYAN_AP
-        val rgb = hex.substring(1).toInt(16)
-        return (((rgb shr 19) and 31) shl 11) or (((rgb shr 10) and 63) shl 5) or ((rgb shr 3) and 31)
-    }
-
-    /** teamNameAt(): size 2 up to 26 chars, else size 1; wraps at the last space within 27 / 54. */
-    fun teamNameLines(name: String): GangLines {
-        val size = if (name.length > 26) 1 else 2
-        val chars = if (size == 2) 27 else 54
-        if (name.length <= chars) return GangLines(size, name, null)
-        var split = chars
-        while (split > 1 && name[split] != ' ') split--
-        if (split <= 1) split = chars
-        return GangLines(size, name.substring(0, split), name.substring(split).trimStart(' '))
-    }
-
-    /** RANK row y: lower when the name wrapped onto two lines. MEMBERS sits 27 px below. */
-    fun teamRankY(name: String): Int {
-        val nameChars = if (name.length > 26) 54 else 27
-        return if (name.length > nameChars) 124 else 105
-    }
-
-    /** The phone sends the watch 4 members per page (TeamProfileWire.PAGE_SIZE). */
-    fun memberPages(memberCount: Int): Int = maxOf(1, (memberCount + TeamProfileWire.PAGE_SIZE - 1) / TeamProfileWire.PAGE_SIZE)
-
-    fun roleName(role: Int): String = when (role) { 1 -> "OFFICER"; 2 -> "OWNER"; else -> "MEMBER" }
 }

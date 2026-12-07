@@ -3104,10 +3104,10 @@ class MainActivity : ComponentActivity() {
                             }
                         } else if (hasCard) {
                             // Gang info only behind a profile card; no card, no gang shown.
-                            HudPanel("", "", HudCyan) {
-                                @Suppress("UNUSED_VARIABLE") val tick = mirrorTick
-                                PhoneGangPanel(phoneGangState(), onBack = { showGang = false })
-                            }
+                            // Gang card, same size as the profile card; tap to go back.
+                            @Suppress("UNUSED_VARIABLE") val tick = mirrorTick
+                            GangCard(phoneGangState(), Modifier.fillMaxWidth()
+                                .aspectRatio(PROFILE_CARD_ASPECT).clickable { showGang = false })
                         }
 
                         HudPanel("", "", HudCyan) {
