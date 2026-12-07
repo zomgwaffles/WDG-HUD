@@ -3106,8 +3106,7 @@ class MainActivity : ComponentActivity() {
                             // Gang info only behind a profile card; no card, no gang shown.
                             // Gang card, same size as the profile card; tap to go back.
                             @Suppress("UNUSED_VARIABLE") val tick = mirrorTick
-                            GangCard(phoneGangState(), Modifier.fillMaxWidth()
-                                .aspectRatio(PROFILE_CARD_ASPECT).clickable { showGang = false })
+                            GangCard(phoneGangState(), Modifier.fillMaxWidth().clickable { showGang = false })
                         }
 
                         HudPanel("", "", HudCyan) {

@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -62,41 +64,48 @@ private val CardFrame = Color(0xFF1F4752)
 private val BluetoothPink = Color(0xFFFF3E9E)
 
 /**
- * Compact gang card in the style of the WDGWars profile card, the same 2.4:1
- * size so tapping the profile swaps one for the other without the page jumping.
+ * Compact gang card in the style of the WDGWars profile card: at least the
+ * card's 2.4:1 size so the swap does not jump, and taller rather than clipped.
  */
 @Composable
 internal fun GangCard(state: GangState, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(14.dp)
     val team = (state as? GangState.Loaded)?.team
     val accent = Color(team?.let { GangCardText.color(it.color) } ?: 0xFF00EAF5L)
-    Box(modifier.clip(shape).background(CardBackground).border(1.dp, CardFrame, shape)) {
-        // Faint grid, a soft gang-colour glow, and corner brackets, as on the profile card.
-        Canvas(Modifier.fillMaxSize()) {
-            val step = 18.dp.toPx()
-            var x = 0f
-            while (x < size.width) { drawLine(CardGrid, Offset(x, 0f), Offset(x, size.height), 1f); x += step }
-            var y = 0f
-            while (y < size.height) { drawLine(CardGrid, Offset(0f, y), Offset(size.width, y), 1f); y += step }
-            drawRect(Brush.radialGradient(listOf(accent.copy(alpha = 0.16f), Color.Transparent),
-                center = Offset(size.width * 0.85f, size.height * 0.3f), radius = size.height))
-            val inset = 10.dp.toPx()
-            val arm = 12.dp.toPx()
-            val w = 1.5.dp.toPx()
-            val c = CardFrame.copy(alpha = 1f)
-            listOf(Offset(inset, inset) to Offset(1f, 1f), Offset(size.width - inset, inset) to Offset(-1f, 1f),
-                Offset(inset, size.height - inset) to Offset(1f, -1f),
-                Offset(size.width - inset, size.height - inset) to Offset(-1f, -1f)).forEach { (p, d) ->
-                drawLine(c, p, Offset(p.x + d.x * arm, p.y), w)
-                drawLine(c, p, Offset(p.x, p.y + d.y * arm), w)
+    // At least the profile card's height (2.4:1), taller if the text needs it: never clipped.
+    BoxWithConstraints(modifier) {
+        val minHeight = maxWidth / 2.4f
+        Box(Modifier.fillMaxWidth().heightIn(min = minHeight)
+            .clip(shape).background(CardBackground).border(1.dp, CardFrame, shape)) {
+            // Faint grid, a soft gang-colour glow, and corner brackets, as on the profile card.
+            Canvas(Modifier.matchParentSize()) {
+                val step = 18.dp.toPx()
+                var x = 0f
+                while (x < size.width) { drawLine(CardGrid, Offset(x, 0f), Offset(x, size.height), 1f); x += step }
+                var y = 0f
+                while (y < size.height) { drawLine(CardGrid, Offset(0f, y), Offset(size.width, y), 1f); y += step }
+                drawRect(Brush.radialGradient(listOf(accent.copy(alpha = 0.16f), Color.Transparent),
+                    center = Offset(size.width * 0.85f, size.height * 0.3f), radius = size.height))
+                val inset = 10.dp.toPx()
+                val arm = 12.dp.toPx()
+                val w = 1.5.dp.toPx()
+                val c = CardFrame.copy(alpha = 1f)
+                listOf(Offset(inset, inset) to Offset(1f, 1f), Offset(size.width - inset, inset) to Offset(-1f, 1f),
+                    Offset(inset, size.height - inset) to Offset(1f, -1f),
+                    Offset(size.width - inset, size.height - inset) to Offset(-1f, -1f)).forEach { (p, d) ->
+                    drawLine(c, p, Offset(p.x + d.x * arm, p.y), w)
+                    drawLine(c, p, Offset(p.x, p.y + d.y * arm), w)
+                }
             }
-        }
-        Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 10.dp)) {
-            Text("W D G W A R S  •  G A N G", color = HudMuted, fontFamily = FontFamily.Monospace, fontSize = 8.sp)
-            when (state) {
-                GangState.NotLoaded -> CardMessage("GANG // NOT LOADED YET", HudMuted)
-                GangState.NoGang -> CardMessage("NO GANG FOUND", HudYellow)
-                is GangState.Loaded -> LoadedGang(state.team, accent)
+            Column(Modifier.fillMaxWidth().heightIn(min = minHeight)
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.SpaceBetween) {
+                Text("W D G W A R S  •  G A N G", color = HudMuted, fontFamily = FontFamily.Monospace, fontSize = 8.sp)
+                when (state) {
+                    GangState.NotLoaded -> CardMessage("GANG // NOT LOADED YET", HudMuted)
+                    GangState.NoGang -> CardMessage("NO GANG FOUND", HudYellow)
+                    is GangState.Loaded -> LoadedGang(state.team, accent)
+                }
             }
         }
     }
@@ -104,7 +113,7 @@ internal fun GangCard(state: GangState, modifier: Modifier = Modifier) {
 
 @Composable
 private fun CardMessage(text: String, color: Color) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
         Text(text, color = color, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 14.sp)
     }
 }
@@ -124,7 +133,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.LoadedGang(team: Team
         Spacer(Modifier.width(8.dp))
         RankRing(team.rank, accent)
     }
-    Spacer(Modifier.weight(1f))
+    Spacer(Modifier.height(10.dp))
     // Gang stats only (the watch GANG screen's figures), no member names.
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Stat("WI-FI", team.wifi, HudCyan)
