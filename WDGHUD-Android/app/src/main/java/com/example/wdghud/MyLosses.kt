@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.webkit.CookieManager
 import com.example.wdghud.geometry.SectorId
 import com.example.wdghud.geometry.WdgWarsGrid
 import org.json.JSONObject
@@ -102,15 +103,18 @@ internal object MyLosses {
 }
 
 /**
- * Fetches /api/my-losses for the 5x5 around the GPS sector with the API key,
- * at most every 5 minutes (sooner when the center moves), and 30 minutes
- * after the server refuses the key. Results stay in memory only.
+ * Fetches /api/my-losses for the 5x5 around the GPS sector at most every
+ * 5 minutes (sooner when the center moves). The server answers 401 to the
+ * API key (RC27 field test), so it uses the WDGWars website login the app
+ * already holds, like cell-detail; no login means no request. 10 minutes
+ * back-off after a refusal. Results stay in memory only.
  */
 internal object MyLossesRefresh {
     private const val TAG = "WDGHUD_LOSSES"
     private const val INTERVAL_MS = 5 * 60_000L
     private const val MIN_GAP_MS = 30_000L
-    private const val REFUSED_BACKOFF_MS = 30 * 60_000L
+    private const val REFUSED_BACKOFF_MS = 10 * 60_000L
+    private var lastSkipLogMs = 0L
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
@@ -128,7 +132,7 @@ internal object MyLossesRefresh {
 
     fun clear() { losses = emptyMap(); lastSuccessMs = 0L; lastCenter = null; refusedUntilMs = 0L }
 
-    fun requestIfDue(key: String, center: SectorId, onUpdated: () -> Unit) {
+    fun requestIfDue(key: String, center: SectorId, userAgent: String, onUpdated: () -> Unit) {
         val apiKey = key.trim()
         // Another account's losses must never show; start over on a key change.
         if (apiKey.hashCode() != keyHash) { clear(); keyHash = apiKey.hashCode(); onUpdated() }
@@ -137,6 +141,16 @@ internal object MyLossesRefresh {
         if (now < refusedUntilMs) return
         if (lastAttemptMs != 0L && now - lastAttemptMs < MIN_GAP_MS) return
         if (lastSuccessMs != 0L && center == lastCenter && now - lastSuccessMs < INTERVAL_MS) return
+        val cookies = try { CookieManager.getInstance().getCookie("https://wdgwars.pl/") }
+            catch (_: Exception) { null }
+        if (cookies.isNullOrBlank()) {
+            if (now - lastSkipLogMs > 10 * 60_000L || lastSkipLogMs == 0L) {
+                lastSkipLogMs = now
+                Log.i(TAG, "H8.25 SKIP no WDGWars website login in the app")
+            }
+            return
+        }
+        val agent = PortalHttpPolicy.webUserAgent(userAgent)
         inFlight = true
         lastAttemptMs = now
         val bbox = MyLosses.bbox(center)
@@ -148,9 +162,11 @@ internal object MyLossesRefresh {
                 conn = URL("https://wdgwars.pl/api/my-losses?bbox=$bbox").openConnection() as HttpURLConnection
                 conn.connectTimeout = 15_000
                 conn.readTimeout = 30_000
-                conn.instanceFollowRedirects = false
+                conn.instanceFollowRedirects = false // NEVER send cookies to a redirect
+                conn.setRequestProperty("Cookie", cookies)
                 conn.setRequestProperty("Accept", "application/json")
-                conn.setRequestProperty("X-API-Key", apiKey)
+                conn.setRequestProperty("User-Agent", agent)
+                conn.setRequestProperty("Referer", "https://wdgwars.pl/map?show=mylosses")
                 val status = PortalHttpPolicy.responseCode(conn)
                 val json = status == 200 && conn.contentType.orEmpty().contains("json", ignoreCase = true)
                 if (!json) {

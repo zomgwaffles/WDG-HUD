@@ -647,7 +647,9 @@ class MainActivity : ComponentActivity() {
                 prefetchFiveByFive()
             // H8.25: "my losses" for the phone HUD 5x5; phone only, watch unchanged.
             if (validFix && activityHasFocusForBle) desiredWatchCenter?.let { center ->
-                MyLossesRefresh.requestIfDue(apiKey, center) { mirrorTick++ }
+                MyLossesRefresh.requestIfDue(apiKey, center,
+                    try { android.webkit.WebSettings.getDefaultUserAgent(this@MainActivity) }
+                    catch (_: Exception) { "Mozilla/5.0" }) { mirrorTick++ }
             }
             autoRefreshHandler.postDelayed(this, sectorCheckIntervalMs)
         }
