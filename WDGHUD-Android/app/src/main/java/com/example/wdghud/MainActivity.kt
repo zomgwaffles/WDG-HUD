@@ -3083,28 +3083,11 @@ class MainActivity : ComponentActivity() {
                                 fontFamily = FontFamily.Monospace, fontSize = 11.sp)
                         }
 
-                        HudPanel("WATCH UPLINK", "02") {
-                            val uplinkLabel = when {
-                                ready -> "LINK ESTABLISHED // WDG HUD"
-                                status.contains("Scanning", ignoreCase = true) -> "SCANNING // SEEKING WATCH"
-                                status.contains("Connecting", ignoreCase = true) ||
-                                        status.contains("Discovering", ignoreCase = true) -> "HANDSHAKE // WATCH"
-                                else -> "LINK OFFLINE // WDG HUD"
-                            }
-                            val uplinkColor = when {
-                                ready -> HudGreen
-                                status.contains("Scanning", ignoreCase = true) ||
-                                        status.contains("Connecting", ignoreCase = true) ||
-                                        status.contains("Discovering", ignoreCase = true) -> HudBlue
-                                else -> HudRed
-                            }
-                            Text(
-                                uplinkLabel,
-                                color = uplinkColor,
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Spacer(Modifier.height(9.dp))
+                        // Link state lives in the header; BLE STATUS below still shows scanning / handshake.
+                        HudPanel(
+                            if (ready) "WATCH UPLINK // ESTABLISHED" else "WATCH UPLINK // DISCONNECTED",
+                            "02", if (ready) HudGreen else HudRed
+                        ) {
                             HudReadout("BLE STATUS", status)
                             Spacer(Modifier.height(9.dp))
                             HudReadout("LINK HEALTH", bleHealthText)
