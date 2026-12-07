@@ -371,6 +371,15 @@ internal class SectorFiveByFivePrefetch(private val context: Context) {
 
     companion object {
         /**
+         * With no watch link, nothing else re-plans the 5x5 while parked in one
+         * sector (retries and stale refreshes ran only on watch events), so the
+         * open app re-checks it on its 30 s timer. The plan itself skips fresh
+         * sectors, honours the 30 s retry spacing and the unavailable backoff.
+         */
+        fun phoneOnlyRecheck(appVisible: Boolean, watchReady: Boolean, validFix: Boolean): Boolean =
+            appVisible && validFix && !watchReady
+
+        /**
          * WDGWars cell-detail answers take ~10-16 s on slow evenings (RC9/RC13
          * logs); 12 s aborted real answers while the app was open (2026-12-06
          * 20:09). Same 30 s budget as the pre-load and the background service.

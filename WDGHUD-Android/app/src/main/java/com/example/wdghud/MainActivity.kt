@@ -629,6 +629,10 @@ class MainActivity : ComponentActivity() {
                     } else tryAutoRefresh("stale grid detail")
                 }
             }
+            // H8.9: watch off -> keep retrying misses and refreshing stale
+            // sectors for the phone HUD even without changing sector.
+            if (SectorFiveByFivePrefetch.phoneOnlyRecheck(activityHasFocusForBle, ready, validFix))
+                prefetchFiveByFive()
             autoRefreshHandler.postDelayed(this, sectorCheckIntervalMs)
         }
     }
