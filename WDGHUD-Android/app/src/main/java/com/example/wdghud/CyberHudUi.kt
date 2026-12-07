@@ -70,16 +70,6 @@ internal fun HudAppHeader(connected: Boolean) {
                     letterSpacing = 1.sp,
                     maxLines = 1
                 )
-                Text(
-                    "CONTROL TERMINAL  /  WDGWARS",
-                    color = HudBlue,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp,
-                    letterSpacing = 0.6.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
             Spacer(Modifier.width(7.dp))
             Column(horizontalAlignment = Alignment.End) {
@@ -94,8 +84,6 @@ internal fun HudAppHeader(connected: Boolean) {
                         fontSize = 10.sp
                     )
                 }
-                Spacer(Modifier.height(4.dp))
-                Text("WATCH / BLE", color = HudMuted, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
             }
         }
         Spacer(Modifier.height(11.dp))
