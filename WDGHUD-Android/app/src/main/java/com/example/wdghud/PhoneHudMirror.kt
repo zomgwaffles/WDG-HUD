@@ -30,7 +30,11 @@ internal object PhoneHudMirror {
         /** Up to three (tier, count), most APs first; watch tie order. */
         val topTiers: List<Pair<Int, Long>> = emptyList(),
         /** Phone-only marker: WDGWars request for this sector in flight. */
-        val fetching: Boolean = false
+        val fetching: Boolean = false,
+        /** Verified gang name as the watch is sent it: a name, UNCLAIMED or UNKNOWN. */
+        val gang: String = "UNKNOWN",
+        /** Full level histogram, for SECTOR INTEL. */
+        val levels: Map<Int, Long> = emptyMap()
     )
 
     /** Display.cpp tierColor(). */
@@ -72,10 +76,83 @@ internal object PhoneHudMirror {
 
     fun hardestTier(counts: LongArray): Int = (10 downTo 1).firstOrNull { counts[it] > 0 } ?: 0
 
-    fun tile(levels: Map<Int, Long>?, total: Long?, frame565: Int, fetching: Boolean): Tile {
+    fun tile(levels: Map<Int, Long>?, total: Long?, frame565: Int, fetching: Boolean,
+             gang: String = "UNKNOWN"): Tile {
         if (levels == null || total == null || total < 0) return Tile(available = false, fetching = fetching)
         val counts = tierCounts(levels)
-        return Tile(true, total, frame565, hardestTier(counts), topTiers(counts), fetching)
+        return Tile(true, total, frame565, hardestTier(counts), topTiers(counts), fetching, gang, levels)
+    }
+
+    // ---- 5x5 (Display.cpp draw5x5Tile) ----
+
+    /** The 5x5 shows ONE tier: most APs, lower tier on ties (strict '>'). 0 = EMPTY. */
+    fun dominantTier(counts: LongArray): Int {
+        var dominant = 0
+        for (tier in 1..10) if (counts[tier] > 0 && (dominant == 0 || counts[tier] > counts[dominant])) dominant = tier
+        return dominant
+    }
+
+    fun fiveTotalSize(total: Long): Int = if (total.toString().length <= 5) 2 else 1
+
+    /** Slot 0..24 -> (north delta, east delta); slot 12 is the GPS center. */
+    fun fiveOffset(slot: Int): Pair<Int, Int> = (2 - slot / 5) to (slot % 5 - 2)
+
+    // ---- SECTOR INTEL (Display.cpp drawDetailScreen) ----
+
+    fun maxLevel(levels: Map<Int, Long>): Int =
+        levels.filter { (l, c) -> l in 1..255 && c > 0 }.keys.maxOrNull() ?: 0
+
+    fun maxTier(maxLevel: Int): Int = if (maxLevel == 0) 0 else minOf(10, (maxLevel - 1) / 10 + 1)
+
+    fun maxLevelLabel(maxLevel: Int): String = String.format(java.util.Locale.ROOT, "MAX LEVEL: L%02d", maxLevel)
+
+    data class IntelRow(val tier: Int, val label: String, val count: Long)
+
+    /** Every populated tier, T1 first; T10 reads "T10 L91+" once anything is above L100. */
+    fun intelRows(levels: Map<Int, Long>): List<IntelRow> {
+        val counts = tierCounts(levels)
+        val top = maxLevel(levels)
+        return (1..10).filter { counts[it] > 0 }.map { tier ->
+            val label = if (tier == 10 && top > 100) "T10 L91+"
+                else String.format(java.util.Locale.ROOT, "T%d L%02d-L%02d", tier, (tier - 1) * 10 + 1, tier * 10)
+            IntelRow(tier, label, counts[tier])
+        }
+    }
+
+    /** Row spacing: 26 px, squeezed so the list ends by y=423. */
+    fun intelStride(rows: Int): Int = if (rows <= 1) 26 else minOf(26, (423 - 212) / (rows - 1))
+
+    fun knownGang(name: String): Boolean = name.isNotEmpty() && name != "UNKNOWN" && name != "UNCLAIMED"
+
+    data class GangLines(val size: Int, val line1: String, val line2: String?)
+
+    /** Gang name text size and balanced whole-word wrap, as the watch picks them. */
+    fun gangLines(name: String): GangLines {
+        val gang = name.ifEmpty { "UNKNOWN" }
+        val n = gang.length
+        fun balanced(limit: Int): Int {
+            var best = 0
+            var closest = n + 1
+            for (i in 1 until n - 1) {
+                if (gang[i] != ' ' || gang[i - 1] == ' ') continue
+                var start2 = i + 1
+                while (start2 < n && gang[start2] == ' ') start2++
+                if (start2 == n || i > limit || n - start2 > limit) continue
+                val diff = kotlin.math.abs(i - (n - start2))
+                if (best == 0 || diff < closest) { best = i; closest = diff }
+            }
+            return best
+        }
+        var size = 2
+        var split = 0
+        if (n > 16) {
+            split = balanced(30)
+            if (split == 0) { size = 1; split = balanced(60) }
+        }
+        if (split == 0 && n > 30) size = 1
+        if (split == 0 && n > 60) split = n / 2
+        if (split == 0) return GangLines(size, gang, null)
+        return GangLines(size, gang.substring(0, split), gang.substring(split).trimStart(' '))
     }
 
     /** tickLiveHeading(): eight octants; only a valid bearing at >= 5 mph moves it. */

@@ -42,11 +42,8 @@ internal object WatchGeoPackets {
             if (count > 0) hist[level] = count.toInt()
         }
         if (sum != total) return null
-        val verifiedName = verifiedGangName(gangName, officialColor)
         val color = frameColor565(gangName, officialColor)
-        val ascii = verifiedName.map { c ->
-            if (c.code in 32..126 && c != ',') c else '?'
-        }.joinToString("").ifEmpty { "UNKNOWN" }.take(96)
+        val ascii = wireGangName(gangName, officialColor)
         val chunks = ascii.chunked(24)
         buildList {
             add("K,B,${id.north},${id.east},$total,${color.toString(16).padStart(4, '0')}")
@@ -72,6 +69,12 @@ internal object WatchGeoPackets {
             else -> "UNKNOWN"
         }
     }
+
+    /** The gang name exactly as the watch receives it: printable ASCII, no commas, 96 chars max. */
+    fun wireGangName(gangName: String?, officialColor: String?): String =
+        verifiedGangName(gangName, officialColor).map { c ->
+            if (c.code in 32..126 && c != ',') c else '?'
+        }.joinToString("").ifEmpty { "UNKNOWN" }.take(96)
 
     /** The RGB565 tile frame color the watch is sent (also used by the phone HUD). */
     fun frameColor565(gangName: String?, officialColor: String?): Int {

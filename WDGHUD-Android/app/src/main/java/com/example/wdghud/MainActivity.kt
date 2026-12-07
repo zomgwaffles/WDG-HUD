@@ -303,12 +303,12 @@ class MainActivity : ComponentActivity() {
     /** Last time WDGWars answered a sector request from this screen. */
     private var lastPhoneFetchOkMs = 0L
 
-    /** The 3x3 the phone holds, in watch order (north row first, west to east). */
+    /** The 5x5 the phone holds, in watch order (north row first, west to east). */
     private fun phoneHudTiles(): List<PhoneHudMirror.Tile>? {
         val center = desiredWatchCenter ?: return null
         val inFlight = fiveByFivePrefetch.inFlight
-        val out = ArrayList<PhoneHudMirror.Tile>(9)
-        for (dn in 1 downTo -1) for (de in -1..1) {
+        val out = ArrayList<PhoneHudMirror.Tile>(25)
+        for (dn in 2 downTo -2) for (de in -2..2) {
             val id = SectorId(center.north + dn, center.east + de)
             val (lat, lon) = WdgWarsGrid.queryPoint(id)
             val cached = detailCache[detailCacheKey(lat, lon)]
@@ -329,7 +329,8 @@ class MainActivity : ComponentActivity() {
             }
             val (gang, color) = territoryForCache[id] ?: (null to null)
             out += PhoneHudMirror.tile(levels, total,
-                WatchGeoPackets.frameColor565(gang, color), id == inFlight)
+                WatchGeoPackets.frameColor565(gang, color), id == inFlight,
+                WatchGeoPackets.wireGangName(gang, color))
         }
         return out
     }
@@ -3057,9 +3058,9 @@ class MainActivity : ComponentActivity() {
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        HudPanel("PHONE HUD / WATCH MIRROR", "3×3", HudCyan) {
+                        HudPanel("PHONE HUD / WATCH MIRROR", "LIVE", HudCyan) {
                             @Suppress("UNUSED_VARIABLE") val tick = mirrorTick
-                            PhoneHudScreen(phoneHudTiles(), phoneHudHeading)
+                            PhoneHudPanel(phoneHudTiles(), phoneHudHeading)
                             Spacer(Modifier.height(8.dp))
                             Text(phoneHudStatus(), color = HudText,
                                 fontFamily = FontFamily.Monospace, fontSize = 11.sp)
