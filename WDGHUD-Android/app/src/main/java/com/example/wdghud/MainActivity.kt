@@ -311,6 +311,7 @@ class MainActivity : ComponentActivity() {
     private fun phoneHudTiles(): List<PhoneHudMirror.Tile>? {
         val center = desiredWatchCenter ?: return null
         val inFlight = fiveByFivePrefetch.inFlight
+        val losses = MyLossesRefresh.losses
         val out = ArrayList<PhoneHudMirror.Tile>(25)
         for (dn in 2 downTo -2) for (de in -2..2) {
             val id = SectorId(center.north + dn, center.east + de)
@@ -334,7 +335,7 @@ class MainActivity : ComponentActivity() {
             val (gang, color) = territoryForCache[id] ?: (null to null)
             out += PhoneHudMirror.tile(levels, total,
                 WatchGeoPackets.frameColor565(gang, color), id == inFlight,
-                WatchGeoPackets.wireGangName(gang, color))
+                WatchGeoPackets.wireGangName(gang, color)).copy(loss = losses[id])
         }
         return out
     }
@@ -644,6 +645,10 @@ class MainActivity : ComponentActivity() {
             // sectors for the phone HUD even without changing sector.
             if (SectorFiveByFivePrefetch.phoneOnlyRecheck(activityHasFocusForBle, ready, validFix))
                 prefetchFiveByFive()
+            // H8.25: "my losses" for the phone HUD 5x5; phone only, watch unchanged.
+            if (validFix && activityHasFocusForBle) desiredWatchCenter?.let { center ->
+                MyLossesRefresh.requestIfDue(apiKey, center) { mirrorTick++ }
+            }
             autoRefreshHandler.postDelayed(this, sectorCheckIntervalMs)
         }
     }

@@ -34,7 +34,9 @@ internal object PhoneHudMirror {
         /** Verified gang name as the watch is sent it: a name, UNCLAIMED or UNKNOWN. */
         val gang: String = "UNKNOWN",
         /** Full level histogram, for SECTOR INTEL. */
-        val levels: Map<Int, Long> = emptyMap()
+        val levels: Map<Int, Long> = emptyMap(),
+        /** Phone-only (H8.25): WDGWars "my losses" for this sector, if any. */
+        val loss: MyLosses.Loss? = null
     )
 
     /** Display.cpp tierColor(). */

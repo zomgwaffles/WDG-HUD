@@ -35,6 +35,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
@@ -85,6 +86,34 @@ internal fun PhoneHudPanel(tiles25: List<M.Tile>?, heading: Int) {
                 else -> draw3x3(tiles25?.let { t -> List(9) { t[(it / 3 + 1) * 5 + it % 3 + 1] } }, heading)
             } }
         }
+        // H8.25: the sector's WDGWars "my losses" under SECTOR INTEL.
+        if (intelSlot >= 0) tiles25?.getOrNull(intelSlot)?.loss?.let { LossDetails(it) }
+    }
+}
+
+@Composable
+private fun LossDetails(loss: MyLosses.Loss) {
+    val mono = FontFamily.Monospace
+    val marker = Color(M.argb(MyLosses.marker565(loss.status)))
+    val grey = Color(M.argb(M.GREY))
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp)
+        .border(2.dp, marker, RoundedCornerShape(6.dp)).padding(12.dp)) {
+        Text(MyLosses.headline(loss), color = marker, fontFamily = mono,
+            fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        loss.attacker?.let { name ->
+            Row {
+                Text("BY ", color = grey, fontFamily = mono, fontSize = 14.sp)
+                Text(name.uppercase(), color = Color(M.argb(loss.attackerColor565 ?: M.WHITE)),
+                    fontFamily = mono, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (loss.status == MyLosses.Status.LOST)
+            Text("NOW HELD BY ${loss.owner.uppercase()} (${loss.ownerAps} AP)",
+                color = Color(M.argb(M.WHITE)), fontFamily = mono, fontSize = 14.sp)
+        val ago = MyLosses.ago(loss, System.currentTimeMillis())
+        Text(listOfNotNull("${loss.flips} FLIP" + if (loss.flips == 1) "" else "S", ago?.let { "LAST $it" })
+            .joinToString("  ·  "), color = grey, fontFamily = mono, fontSize = 13.sp)
     }
 }
 
@@ -201,8 +230,21 @@ private fun DrawScope.drawTile(tile: M.Tile, x: Float, y: Float, k: Float) {
                 centerIn = x to x + 120, y = y + 40 + slot * 17)
         }
     }
+    // Phone-only (H8.25): red = lost to another gang, orange = skirmish.
+    tile.loss?.let { lossMarker(it, x + 7, y + 8, 14f, k) }
     // Phone-only: the phone is asking WDGWars for this sector right now.
     if (tile.fetching) watchText("↓", 2, M.CYAN_AP, k, x = x + 8, y = y + 8)
+}
+
+/** Down-pointing triangle, [w] watch pixels wide, top-left at (x, y). */
+private fun DrawScope.lossMarker(loss: MyLosses.Loss, x: Float, y: Float, w: Float, k: Float) {
+    val path = Path().apply {
+        moveTo(x * k, y * k)
+        lineTo((x + w) * k, y * k)
+        lineTo((x + w / 2) * k, (y + w * 0.85f) * k)
+        close()
+    }
+    drawPath(path, Color(M.argb(MyLosses.marker565(loss.status))))
 }
 
 private fun DrawScope.drawArrow(octant: Int, k: Float) {
@@ -266,6 +308,7 @@ private fun DrawScope.draw5x5(tiles: List<M.Tile>?) {
             else watchText("EMPTY", 1, M.GREY, k, x = x + 20, y = y + 39)
             if (slot == 12) rect(M.CYAN_AP, x + w / 2 - 4, y + h - 4, 8f, 2f, k)
         }
+        tile.loss?.let { lossMarker(it, x + w - 14, y + 5, 9f, k) }
         if (tile.fetching) watchText("↓", 1, M.CYAN_AP, k, x = x + 5, y = y + 5)
     }
     paletteAndFooter(k, if (tiles != null) "SECTOR MATRIX // LIVE" else "AWAITING SECTOR UPLINK")
