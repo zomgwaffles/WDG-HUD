@@ -72,10 +72,6 @@ struct TeamScreenData {
   uint32_t memberCount = 0;
   uint16_t teamColor = CYAN_AP;
   bool valid = false, noTeam = false, refreshing = false, failed = false;
-  TeamMemberRow pageRows[8] = {};
-  uint16_t page = 0, pageCount = 1;
-  uint8_t pageSize = 0;
-  bool pageValid = false;
 } teamScreen;
 
 // G5A46: Persist only complete, validated gang summaries. Statistics can change,
@@ -570,8 +566,7 @@ void tickConnectionIcons() {
                            activeNavigation->screen == SCREEN_5X5))
     drawConnectionIcons();
   else if (activeNavigation && (activeNavigation->screen == SCREEN_CARD ||
-                                activeNavigation->screen == SCREEN_TEAM ||
-                                activeNavigation->screen == SCREEN_MEMBERS)) {
+                                activeNavigation->screen == SCREEN_TEAM)) {
     if (operatorProfile.refreshing &&
         millis() - operatorProfile.requestedAtMs > 40000UL) {
       operatorProfile.refreshing = false;
@@ -1644,52 +1639,6 @@ static void drawTeamScreen() {
   }
   drawSecondaryCircuitFrame();drawOperatorClock();drawOperatorBattery();
 }
-static void drawMembersScreen() {
-  teamHeader("MEMBERS");
-  if(teamScreen.valid) {
-    teamNameAt(65);
-    char rankText[20];teamNumber(teamScreen.rank,rankText);
-    gfx->setTextSize(2);gfx->setTextColor(YELLOW_AP);
-    char line[34];snprintf(line,sizeof(line),"RANK: %s",rankText);
-    gfx->setCursor((410-(int)strlen(line)*12)/2,119);gfx->print(line);
-  }
-  if(!teamScreen.pageValid || !activeNavigation ||
-     activeNavigation->membersPage != teamScreen.page) {
-    gfx->setTextSize(2);gfx->setTextColor(teamScreen.failed ? YELLOW_AP : GREY);
-    const char* message=teamScreen.failed?"MEMBERS UNAVAILABLE":"LOADING MEMBERS";
-    gfx->setCursor((410-(int)strlen(message)*12)/2,250);gfx->print(message);
-  } else {
-    const char* roleName[]={"MEMBER","OFFICER","OWNER"};
-    // Eight readable rows, 34px pitch. Last AP line ends at y~406;
-    // the bottom controls start at y=444, inside the rounded-display safe area.
-    for(int i=0;i<teamScreen.pageSize && i<8;++i) {
-      const TeamMemberRow& member=teamScreen.pageRows[i];
-      const int y=145+i*34;
-      gfx->setTextSize(2);gfx->setTextColor(WHITE);
-      gfx->setCursor(54,y);gfx->print(member.username);
-      gfx->setTextSize(1);gfx->setTextColor(YELLOW_AP);
-      gfx->setCursor(54,y+19);gfx->print(roleName[member.role<=2?member.role:0]);
-      char count[20];teamNumber(member.total,count);
-      gfx->setTextColor(CYAN_AP);
-      gfx->setCursor(270,y+19);gfx->print("AP ");gfx->print(count);
-    }
-  }
-  gfx->setTextSize(2);gfx->setTextColor(CYAN_AP);
-  gfx->setCursor(48,444);gfx->print("< TEAM");
-  const uint16_t requestedPage = activeNavigation ?
-      activeNavigation->membersPage : teamScreen.page;
-  if (requestedPage > 0) {gfx->setCursor(175,444);gfx->print("<");}
-  if (static_cast<uint32_t>(requestedPage) + 1 < static_cast<uint32_t>(teamRosterPageCount())) {
-    gfx->setCursor(347,444);gfx->print(">");
-  }
-  char page[32];snprintf(page,sizeof(page),"PAGE %u/%u",
-       static_cast<unsigned>(requestedPage+1),
-       static_cast<unsigned>(teamRosterPageCount()));
-  gfx->setTextSize(1);gfx->setTextColor(WHITE);
-  gfx->setCursor(218,449);gfx->print(page);
-  drawSecondaryCircuitFrame();drawOperatorClock();drawOperatorBattery();
-}
-
 void setOperatorActivity(const char* rank, int days) {
   static const char* allowed[]={"MACHINE","RELENTLESS","COMMITTED","REGULAR","CASUAL","DORMANT"};
   const char* selected="--";
@@ -1706,22 +1655,9 @@ void setTeamSummary(const char* name,int32_t rank,uint32_t count,
   teamScreen.wifi=wifi;teamScreen.ble=ble;teamScreen.total=total;teamScreen.credits=credits;
   teamScreen.teamColor=teamColor;
   teamScreen.valid=true;teamScreen.noTeam=false;teamScreen.failed=false;
-  teamScreen.refreshing=false;teamScreen.pageValid=false;
+  teamScreen.refreshing=false;
   saveGangSummary(); // Only writes if the complete snapshot actually changed.
   if(activeNavigation && activeNavigation->screen==SCREEN_TEAM)drawTeamScreen();
-}
-void setTeamRosterPage(uint16_t page,uint16_t pages,const TeamMemberRow* rows,uint8_t count) {
-  teamScreen.page=page;teamScreen.pageCount=pages?pages:1;
-  teamScreen.pageSize=count>8?8:count;
-  for(int i=0;i<8;++i)teamScreen.pageRows[i]= i<count?rows[i]:TeamMemberRow{};
-  teamScreen.pageValid=true;
-  if(activeNavigation && activeNavigation->screen==SCREEN_MEMBERS &&
-     activeNavigation->membersPage==page)drawMembersScreen();
-}
-int teamRosterPageCount() {
-  if (!teamScreen.valid) return 1;
-  // 5,000 API member limit -> at most 625 pages with eight entries each.
-  return max(1, static_cast<int>((teamScreen.memberCount + 7) / 8));
 }
 bool teamDataAvailable() {return teamScreen.valid;}
 void setTeamNoTeam() {
@@ -2019,7 +1955,6 @@ void resetAccountPersonalDisplay() {
   activityDays30 = -1;
   if (activeNavigation && activeNavigation->screen == SCREEN_CARD) drawCardScreen();
   if (activeNavigation && activeNavigation->screen == SCREEN_TEAM) drawTeamScreen();
-  if (activeNavigation && activeNavigation->screen == SCREEN_MEMBERS) drawMembersScreen();
 }
 
 void restoreScopedGangAfterProfile() {

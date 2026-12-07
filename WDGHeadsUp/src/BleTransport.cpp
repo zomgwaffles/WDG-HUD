@@ -105,11 +105,10 @@ struct ProfileStage {
   bool haveStats = false, haveName = false;
 };
 ProfileStage profileStage;
-// G5A45: independent acknowledged TEAM/roster channel. No sector batch mutations.
+// G5A45: independent acknowledged TEAM summary channel. No sector batch mutations.
 struct TeamPacket {char value[96];};
 QueueHandle_t teamQueue = nullptr;
 volatile bool teamSummaryRequestPending = false;
-volatile int teamPageRequestPending = -1;
 struct TeamStage {
   int32_t rank=-1, wifi=-1, ble=-1, total=-1, credits=-1;
   uint16_t color=0x07FF;
@@ -118,8 +117,6 @@ struct TeamStage {
   size_t nameLength=0;
   int nextChunk=0, chunkCount=0;
   bool haveSummary=false,haveTotals=false;
-  int page=-1, pages=1, nextMember=0;
-  TeamMemberRow rows[4]={};
 };
 TeamStage teamStage;
 
@@ -628,7 +625,6 @@ void requestOperatorProfile() {
   profileRequestPending = true;
 }
 void requestTeamSummary() {teamSummaryRequestPending = true;}
-void requestTeamRoster(uint16_t page) {teamPageRequestPending = page;}
 
 
 void notifyStaleIntervalChanged(uint16_t minutes) {
@@ -704,13 +700,6 @@ void pollBle() {
     teamSummaryRequestPending=false;
     teamStage=TeamStage{};
     response->setValue("TEAM:GET"); response->notify();
-  } else if (teamPageRequestPending >= 0 && wdg::accountScopedStore.sessionReady() &&
-             wdg::accountScopedStore.confirmed() && connected && linkAuthenticated &&
-             profileClientReady && response && !batchActive && !viewportTransaction.active()) {
-    const int page=teamPageRequestPending;
-    teamPageRequestPending=-1;
-    char msg[32];snprintf(msg,sizeof(msg),"TEAM:PAGE:%d",page);
-    response->setValue(msg);response->notify();
   }
   // G5A22: atomic OPERATOR profile delivery; S -> N -> G chunks -> E.
   // Each short chunk has its own ACK; no larger BLE MTU is required.
@@ -875,34 +864,6 @@ void pollBle() {
                      teamStage.wifi,teamStage.ble,teamStage.total,teamStage.credits,
                      teamStage.color);
       teamStage=TeamStage{};reply="TEAM:E:OK";
-    } else if(strncmp(message,"TEAM,P,",7)==0) {
-      int page=-1,pages=-1,n=0;
-      if(sscanf(message,"TEAM,P,%d,%d%n",&page,&pages,&n)==2 &&
-         n==(int)strlen(message) && page>=0 && page<65535 && pages>=1 && pages<=65535 && page<pages) {
-        teamStage.page=page;teamStage.pages=pages;teamStage.nextMember=0;
-        for(auto &row:teamStage.rows)row=TeamMemberRow{};
-        reply="TEAM:P:OK";
-      }
-    } else if(strncmp(message,"TEAM,R,",7)==0 && teamStage.page>=0) {
-      int slot=-1,role=-1,total=-2,at=0;
-      if(sscanf(message,"TEAM,R,%d,%d,%d,%n",&slot,&role,&total,&at)==3 && at>0) {
-        const char* user=message+at;
-        const size_t len=strlen(user);
-        bool clean=len>=1 && len<=20;
-        for(size_t i=0;i<len;++i)if((unsigned char)user[i]<32 ||
-           (unsigned char)user[i]>126 || user[i]==',')clean=false;
-        if(clean && slot==teamStage.nextMember && slot<4 && role>=0 && role<=2 && total>=-1) {
-          TeamMemberRow &row=teamStage.rows[slot];
-          snprintf(row.username,sizeof(row.username),"%s",user);
-          row.role=role;row.total=total;
-          ++teamStage.nextMember;
-          snprintf(out,sizeof(out),"TEAM:R:%d:OK",slot);reply=out;
-        }
-      }
-    } else if(strcmp(message,"TEAM,Q")==0 && teamStage.page>=0) {
-      setTeamRosterPage((uint16_t)teamStage.page,(uint16_t)teamStage.pages,
-                        teamStage.rows,teamStage.nextMember);
-      teamStage.page=-1;reply="TEAM:Q:OK";
     }
     if(response){response->setValue(reply);response->notify();}
     }

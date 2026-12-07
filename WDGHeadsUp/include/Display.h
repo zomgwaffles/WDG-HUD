@@ -14,22 +14,14 @@ void operatorProfileFetchFailed();
 // Called on the Arduino main loop after a durable verified OWNER offer.
 void resetAccountPersonalDisplay();
 void restoreScopedGangAfterProfile();
-// G5A45: optional account activity rank and team/roster, independent of sector sync.
+// G5A45: optional account activity rank and team summary, independent of sector sync.
 void setOperatorActivity(const char* rank, int activeDays30);
-struct TeamMemberRow {
-  char username[21] = {};
-  uint8_t role = 0; // 0 member, 1 officer, 2 owner
-  int32_t total = -1;
-};
 void setTeamSummary(const char* name, int32_t rank, uint32_t memberCount,
                     int32_t wifi, int32_t ble, int32_t total, int32_t credits,
                     uint16_t teamColor);
-void setTeamRosterPage(uint16_t page, uint16_t pages, const TeamMemberRow* members, uint8_t count);
 void setTeamNoTeam();
 void setTeamFetchFailed();
 void requestTeamSummary();
-void requestTeamRoster(uint16_t page);
-int teamRosterPageCount();
 bool teamDataAvailable();
 
 
