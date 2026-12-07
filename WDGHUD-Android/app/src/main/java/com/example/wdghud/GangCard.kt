@@ -91,7 +91,7 @@ internal fun GangCard(state: GangState, modifier: Modifier = Modifier) {
                 drawLine(c, p, Offset(p.x, p.y + d.y * arm), w)
             }
         }
-        Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 10.dp)) {
             Text("W D G W A R S  •  G A N G", color = HudMuted, fontFamily = FontFamily.Monospace, fontSize = 8.sp)
             when (state) {
                 GangState.NotLoaded -> CardMessage("GANG // NOT LOADED YET", HudMuted)
@@ -146,15 +146,13 @@ private fun Stat(label: String, value: Long, color: Color) {
 @Composable
 private fun RankRing(rank: Int, accent: Color) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) {
-                val stroke = 5.dp.toPx()
+                val stroke = 4.dp.toPx()
                 drawCircle(accent, radius = size.minDimension / 2f - stroke / 2f, style = Stroke(stroke))
             }
             Text(if (rank < 0) "--" else "#$rank", color = HudText, fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                fontWeight = FontWeight.Bold, fontSize = 13.sp)
         }
-        Spacer(Modifier.height(3.dp))
-        Text("RANK", color = HudMuted, fontFamily = FontFamily.Monospace, fontSize = 7.sp, letterSpacing = 1.5.sp)
     }
 }
