@@ -94,7 +94,8 @@ internal fun PhoneHudPanel(tiles25: List<M.Tile>?, heading: Int) {
 @Composable
 private fun LossDetails(loss: MyLosses.Loss) {
     val mono = FontFamily.Monospace
-    val marker = Color(M.argb(MyLosses.marker565(loss.status)))
+    // Same color as the grid marker; losses under 50 AP (no marker) use grey.
+    val marker = Color(M.argb(MyLosses.marker565(loss.apsLost) ?: M.GREY))
     val grey = Color(M.argb(M.GREY))
     Column(Modifier.fillMaxWidth().padding(top = 10.dp)
         .border(2.dp, marker, RoundedCornerShape(6.dp)).padding(12.dp)) {
@@ -230,7 +231,7 @@ private fun DrawScope.drawTile(tile: M.Tile, x: Float, y: Float, k: Float) {
                 centerIn = x to x + 120, y = y + 40 + slot * 17)
         }
     }
-    // Phone-only (H8.25): red = lost to another gang, orange = skirmish.
+    // Phone-only: AP-loss marker, red 500+, orange 100+, grey 50+, none under 50.
     tile.loss?.let { lossMarker(it, x + 7, y + 8, 14f, k) }
     // Phone-only: the phone is asking WDGWars for this sector right now.
     if (tile.fetching) watchText("↓", 2, M.CYAN_AP, k, x = x + 8, y = y + 8)
@@ -238,13 +239,14 @@ private fun DrawScope.drawTile(tile: M.Tile, x: Float, y: Float, k: Float) {
 
 /** Down-pointing triangle, [w] watch pixels wide, top-left at (x, y). */
 private fun DrawScope.lossMarker(loss: MyLosses.Loss, x: Float, y: Float, w: Float, k: Float) {
+    val color = MyLosses.marker565(loss.apsLost) ?: return
     val path = Path().apply {
         moveTo(x * k, y * k)
         lineTo((x + w) * k, y * k)
         lineTo((x + w / 2) * k, (y + w * 0.85f) * k)
         close()
     }
-    drawPath(path, Color(M.argb(MyLosses.marker565(loss.status))))
+    drawPath(path, Color(M.argb(color)))
 }
 
 private fun DrawScope.drawArrow(octant: Int, k: Float) {

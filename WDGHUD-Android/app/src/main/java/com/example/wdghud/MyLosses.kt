@@ -40,10 +40,10 @@ internal object MyLosses {
         val lastLossEpochMs: Long?
     )
 
-    /** Red marker: sector now belongs to someone else. */
-    const val LOST_565 = 0xF800
-    /** Orange marker: still ours, but losing AP. */
-    const val SKIRMISH_565 = 0xFD20
+    /** Marker colors by AP lost (H8.27): 500+ red, 100+ orange, 50+ grey. */
+    const val SEVERE_565 = 0xF800
+    const val HEAVY_565 = 0xFD20
+    const val LIGHT_565 = 0x8410
 
     fun status(raw: String?): Status? = when (raw?.lowercase(Locale.ROOT)) {
         "lost" -> Status.LOST
@@ -51,7 +51,13 @@ internal object MyLosses {
         else -> null
     }
 
-    fun marker565(status: Status): Int = if (status == Status.LOST) LOST_565 else SKIRMISH_565
+    /** Grid marker color for [apsLost]; null (no marker) under 50 AP. Sector Intel always shows the loss. */
+    fun marker565(apsLost: Long): Int? = when {
+        apsLost >= 500 -> SEVERE_565
+        apsLost >= 100 -> HEAVY_565
+        apsLost >= 50 -> LIGHT_565
+        else -> null
+    }
 
     /** The cell's lat/lng is its south-west corner; float noise (39.300000000000004) snaps. */
     fun sectorOf(lat: Double, lng: Double): SectorId? =

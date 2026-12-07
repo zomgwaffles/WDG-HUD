@@ -59,8 +59,14 @@ class MyLossesTest {
         assertEquals(9L, out[id]!!.apsLost)
     }
 
-    @Test fun markerColors() {
-        assertEquals(MyLosses.LOST_565, MyLosses.marker565(MyLosses.Status.LOST))
-        assertEquals(MyLosses.SKIRMISH_565, MyLosses.marker565(MyLosses.Status.SKIRMISH))
+    @Test fun markerColorFollowsApLost() {
+        assertEquals(MyLosses.SEVERE_565, MyLosses.marker565(500))
+        assertEquals(MyLosses.SEVERE_565, MyLosses.marker565(2_000))
+        assertEquals(MyLosses.HEAVY_565, MyLosses.marker565(499))
+        assertEquals(MyLosses.HEAVY_565, MyLosses.marker565(100))
+        assertEquals(MyLosses.LIGHT_565, MyLosses.marker565(99))
+        assertEquals(MyLosses.LIGHT_565, MyLosses.marker565(50))
+        assertNull(MyLosses.marker565(49))
+        assertNull(MyLosses.marker565(0))
     }
 }
