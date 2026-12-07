@@ -1338,7 +1338,7 @@ class MainActivity : ComponentActivity() {
             try {
                 connection = URL("https://wdgwars.pl/api/me").openConnection() as HttpURLConnection
                 connection.connectTimeout = 10000
-                connection.readTimeout = 12000
+                connection.readTimeout = PortalHttpPolicy.SLOW_READ_TIMEOUT_MS
                 connection.instanceFollowRedirects = false
                 connection.setRequestProperty("X-API-Key", key)
                 connection.setRequestProperty("Accept", "application/json")

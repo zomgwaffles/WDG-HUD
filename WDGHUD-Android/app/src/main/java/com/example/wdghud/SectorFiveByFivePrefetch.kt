@@ -43,8 +43,8 @@ internal class SectorFiveByFivePrefetch(private val context: Context) {
     private var requestsFailed = 0
     private var startedAtMs = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val firstJsTimeoutMs = 12_000L
-    private val retryJsTimeoutMs = 20_000L
+    private val firstJsTimeoutMs = FIRST_JS_TIMEOUT_MS
+    private val retryJsTimeoutMs = RETRY_JS_TIMEOUT_MS
     private val nativeTimeoutPaddingMs = 6_000L
     private val retryDelayMs = 900L
     private var requestTimeout: Runnable? = null
@@ -368,4 +368,14 @@ internal class SectorFiveByFivePrefetch(private val context: Context) {
             }
         }
     } catch (_: Exception) { false }
+
+    companion object {
+        /**
+         * WDGWars cell-detail answers take ~10-16 s on slow evenings (RC9/RC13
+         * logs); 12 s aborted real answers while the app was open (2026-12-06
+         * 20:09). Same 30 s budget as the pre-load and the background service.
+         */
+        const val FIRST_JS_TIMEOUT_MS = PortalHttpPolicy.SLOW_READ_TIMEOUT_MS.toLong()
+        const val RETRY_JS_TIMEOUT_MS = PortalHttpPolicy.SLOW_READ_TIMEOUT_MS.toLong()
+    }
 }

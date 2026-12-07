@@ -11,6 +11,12 @@ import java.util.WeakHashMap
  */
 internal object PortalHttpPolicy {
     const val USER_AGENT = "WDGHUD/1.0.0 (Android; Watch companion)"
+    /**
+     * Read timeout for WDGWars data requests. Field logs (2026-12-04/06):
+     * real answers take ~10-16 s on slow evenings; 10-12 s limits dropped
+     * them. Used by every sector and profile fetch, with the pre-load.
+     */
+    const val SLOW_READ_TIMEOUT_MS = 30_000
     private const val HOST = "wdgwars.pl"
     private const val FALLBACK_RETRY_MS = 60_000L
     private val prepared = Collections.newSetFromMap(WeakHashMap<HttpURLConnection, Boolean>())

@@ -382,7 +382,8 @@ class DrivingSessionService : Service() {
                     connection = url.openConnection() as HttpURLConnection
                     connection.instanceFollowRedirects = false // NEVER send cookies to a redirect
                     connection.connectTimeout = 8_000
-                    connection.readTimeout = 10_000
+                    // WDGWars answers can take 10-16 s; 10 s dropped real ones.
+                    connection.readTimeout = PortalHttpPolicy.SLOW_READ_TIMEOUT_MS
                     connection.requestMethod = "GET"
                     connection.setRequestProperty("Cookie", cookies)
                     connection.setRequestProperty("Accept", "application/json")
@@ -712,7 +713,7 @@ class DrivingSessionService : Service() {
             try {
                 connection = URL("https://wdgwars.pl/api/me").openConnection() as HttpURLConnection
                 connection.connectTimeout = 10000
-                connection.readTimeout = 12000
+                connection.readTimeout = PortalHttpPolicy.SLOW_READ_TIMEOUT_MS
                 connection.instanceFollowRedirects = false
                 connection.setRequestProperty("X-API-Key", key)
                 connection.setRequestProperty("Accept", "application/json")

@@ -26,7 +26,7 @@ internal object AreaPreloadPlan {
      * sectors. Nothing waits on the pre-load and it keeps only one request
      * open, so it can afford to wait.
      */
-    const val READ_TIMEOUT_MS = 30_000L
+    const val READ_TIMEOUT_MS = PortalHttpPolicy.SLOW_READ_TIMEOUT_MS.toLong()
 
     /** Cool-off after an error answer (HTTP or network error, not a timeout). */
     const val PAUSE_AFTER_FAILURE_MS = 15_000L
