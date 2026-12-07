@@ -3058,6 +3058,29 @@ class MainActivity : ComponentActivity() {
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        HudPanel("DRIVING SESSION", "01", HudBlue) {
+                            Text(
+                                if (drivingSessionActive) "SESSION ACTIVE" else "SESSION INACTIVE",
+                                color = if (drivingSessionActive) HudGreen else HudMuted,
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "BACKGROUND GPS RELAY / WATCH LINK",
+                                color = HudMuted,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            HudAction(
+                                label = if (drivingSessionActive) "STOP DRIVING SESSION" else "START DRIVING SESSION",
+                                destructive = drivingSessionActive
+                            ) {
+                                if (drivingSessionActive) stopDrivingSession() else startDrivingSession()
+                            }
+                        }
+
                         HudPanel("", "", HudCyan) {
                             @Suppress("UNUSED_VARIABLE") val tick = mirrorTick
                             PhoneHudPanel(phoneHudTiles(), phoneHudHeading)
@@ -3066,32 +3089,7 @@ class MainActivity : ComponentActivity() {
                                 fontFamily = FontFamily.Monospace, fontSize = 11.sp)
                         }
 
-                        if (websiteLoginVerified && profileCardUrl.isNotEmpty()) {
-                            HudPanel("OPERATOR PROFILE", "00", HudGreen) {
-                                key(profileCardUrl) {
-                                    AndroidView(
-                                        factory = { context ->
-                                            WebView(context).apply {
-                                                settings.userAgentString = PortalHttpPolicy.webUserAgent(settings.userAgentString)
-                                                settings.javaScriptEnabled = false
-                                                settings.domStorageEnabled = false
-                                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                                loadDataWithBaseURL(
-                                                    "https://wdgwars.pl/",
-                                                    """<html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0;background:transparent"><img src="$profileCardUrl" style="width:100%;height:auto;display:block" alt="WDGWars profile card"></body></html>""",
-                                                    "text/html", "UTF-8", null
-                                                )
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                            .height(220.dp)
-                                            .border(1.dp, HudBorder, RoundedCornerShape(5.dp))
-                                    )
-                                }
-                            }
-                        }
-
-                        HudPanel("WATCH UPLINK", "01") {
+                        HudPanel("WATCH UPLINK", "02") {
                             val uplinkLabel = when {
                                 ready -> "LINK ESTABLISHED // WDG HUD"
                                 status.contains("Scanning", ignoreCase = true) -> "SCANNING // SEEKING WATCH"
@@ -3129,29 +3127,6 @@ class MainActivity : ComponentActivity() {
                                     if (missing.isEmpty()) startScanning(autoConnect = true)
                                     else permissionLauncher.launch(missing.toTypedArray())
                                 }
-                            }
-                        }
-
-                        HudPanel("DRIVING SESSION", "02", HudBlue) {
-                            Text(
-                                if (drivingSessionActive) "SESSION ACTIVE" else "SESSION INACTIVE",
-                                color = if (drivingSessionActive) HudGreen else HudMuted,
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "BACKGROUND GPS RELAY / WATCH LINK",
-                                color = HudMuted,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            HudAction(
-                                label = if (drivingSessionActive) "STOP DRIVING SESSION" else "START DRIVING SESSION",
-                                destructive = drivingSessionActive
-                            ) {
-                                if (drivingSessionActive) stopDrivingSession() else startDrivingSession()
                             }
                         }
 
@@ -3290,6 +3265,31 @@ class MainActivity : ComponentActivity() {
                             if (profileCardUrl.isNotEmpty()) {
                                 Spacer(Modifier.height(8.dp))
                                 HudSecondaryAction("REMOVE PROFILE CARD") { clearProfileCard() }
+                            }
+                        }
+
+                        if (websiteLoginVerified && profileCardUrl.isNotEmpty()) {
+                            HudPanel("OPERATOR PROFILE", "00", HudGreen) {
+                                key(profileCardUrl) {
+                                    AndroidView(
+                                        factory = { context ->
+                                            WebView(context).apply {
+                                                settings.userAgentString = PortalHttpPolicy.webUserAgent(settings.userAgentString)
+                                                settings.javaScriptEnabled = false
+                                                settings.domStorageEnabled = false
+                                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                                loadDataWithBaseURL(
+                                                    "https://wdgwars.pl/",
+                                                    """<html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0;background:transparent"><img src="$profileCardUrl" style="width:100%;height:auto;display:block" alt="WDGWars profile card"></body></html>""",
+                                                    "text/html", "UTF-8", null
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                            .height(220.dp)
+                                            .border(1.dp, HudBorder, RoundedCornerShape(5.dp))
+                                    )
+                                }
                             }
                         }
 
