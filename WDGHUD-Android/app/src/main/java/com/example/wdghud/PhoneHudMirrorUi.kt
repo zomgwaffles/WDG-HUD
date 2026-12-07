@@ -310,7 +310,8 @@ private fun DrawScope.draw5x5(tiles: List<M.Tile>?) {
             else watchText("EMPTY", 1, M.GREY, k, x = x + 20, y = y + 39)
             if (slot == 12) rect(M.CYAN_AP, x + w / 2 - 4, y + h - 4, 8f, 2f, k)
         }
-        tile.loss?.let { lossMarker(it, x + w - 14, y + 5, 9f, k) }
+        // Bottom-right, under the tier line: the top-right overlaps 5-digit totals.
+        tile.loss?.let { lossMarker(it, x + w - 14, y + h - 14, 9f, k) }
         if (tile.fetching) watchText("↓", 1, M.CYAN_AP, k, x = x + 5, y = y + 5)
     }
     paletteAndFooter(k, if (tiles != null) "SECTOR MATRIX // LIVE" else "AWAITING SECTOR UPLINK")
