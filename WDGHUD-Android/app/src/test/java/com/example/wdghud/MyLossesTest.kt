@@ -64,9 +64,11 @@ class MyLossesTest {
         assertEquals(MyLosses.SEVERE_565, MyLosses.marker565(2_000))
         assertEquals(MyLosses.HEAVY_565, MyLosses.marker565(499))
         assertEquals(MyLosses.HEAVY_565, MyLosses.marker565(100))
-        assertEquals(MyLosses.LIGHT_565, MyLosses.marker565(99))
-        assertEquals(MyLosses.LIGHT_565, MyLosses.marker565(50))
-        assertNull(MyLosses.marker565(49))
+        assertEquals(MyLosses.MODERATE_565, MyLosses.marker565(99))
+        assertEquals(MyLosses.MODERATE_565, MyLosses.marker565(50))
+        assertEquals(MyLosses.LIGHT_565, MyLosses.marker565(49))
+        assertEquals(MyLosses.LIGHT_565, MyLosses.marker565(25))
+        assertNull(MyLosses.marker565(24))
         assertNull(MyLosses.marker565(0))
     }
 }

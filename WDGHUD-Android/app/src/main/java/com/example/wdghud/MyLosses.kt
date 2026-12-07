@@ -40,9 +40,10 @@ internal object MyLosses {
         val lastLossEpochMs: Long?
     )
 
-    /** Marker colors by AP lost (H8.27): 500+ red, 100+ orange, 50+ grey. */
+    /** Marker colors by AP lost (H8.28): 500+ red, 100+ orange, 50+ yellow, 25+ grey. */
     const val SEVERE_565 = 0xF800
     const val HEAVY_565 = 0xFD20
+    const val MODERATE_565 = 0xFFE0
     const val LIGHT_565 = 0x8410
 
     fun status(raw: String?): Status? = when (raw?.lowercase(Locale.ROOT)) {
@@ -51,11 +52,12 @@ internal object MyLosses {
         else -> null
     }
 
-    /** Grid marker color for [apsLost]; null (no marker) under 50 AP. Sector Intel always shows the loss. */
+    /** Grid marker color for [apsLost]; null (no marker) under 25 AP. Sector Intel always shows the loss. */
     fun marker565(apsLost: Long): Int? = when {
         apsLost >= 500 -> SEVERE_565
         apsLost >= 100 -> HEAVY_565
-        apsLost >= 50 -> LIGHT_565
+        apsLost >= 50 -> MODERATE_565
+        apsLost >= 25 -> LIGHT_565
         else -> null
     }
 

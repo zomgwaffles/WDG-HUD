@@ -94,7 +94,7 @@ internal fun PhoneHudPanel(tiles25: List<M.Tile>?, heading: Int) {
 @Composable
 private fun LossDetails(loss: MyLosses.Loss) {
     val mono = FontFamily.Monospace
-    // Same color as the grid marker; losses under 50 AP (no marker) use grey.
+    // Same color as the grid marker; losses under 25 AP (no marker) use grey.
     val marker = Color(M.argb(MyLosses.marker565(loss.apsLost) ?: M.GREY))
     val grey = Color(M.argb(M.GREY))
     Column(Modifier.fillMaxWidth().padding(top = 10.dp)
@@ -231,7 +231,7 @@ private fun DrawScope.drawTile(tile: M.Tile, x: Float, y: Float, k: Float) {
                 centerIn = x to x + 120, y = y + 40 + slot * 17)
         }
     }
-    // Phone-only: AP-loss marker, red 500+, orange 100+, grey 50+, none under 50.
+    // Phone-only: AP-loss marker, red 500+, orange 100+, yellow 50+, grey 25+, none under 25.
     tile.loss?.let { lossMarker(it, x + 7, y + 8, 14f, k) }
     // Phone-only: the phone is asking WDGWars for this sector right now.
     if (tile.fetching) watchText("↓", 2, M.CYAN_AP, k, x = x + 8, y = y + 8)
