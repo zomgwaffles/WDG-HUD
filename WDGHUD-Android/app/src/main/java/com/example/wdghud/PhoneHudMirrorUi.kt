@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -61,7 +62,8 @@ internal fun PhoneHudPanel(tiles25: List<M.Tile>?, heading: Int) {
         // The app already shows "WDG // HUD", so the grids skip the watch title
         // strip; every watch coordinate below it is unchanged.
         val cropTop = if (intelSlot >= 0) 0f else GRID_CROP_TOP
-        Canvas(Modifier.fillMaxWidth().aspectRatio(WATCH_W / (WATCH_H - cropTop))
+        // clipToBounds: the cropped title strip must not paint over the buttons above.
+        Canvas(Modifier.fillMaxWidth().aspectRatio(WATCH_W / (WATCH_H - cropTop)).clipToBounds()
             .pointerInput(five, intelSlot, tiles25 != null) {
                 detectTapGestures { tap ->
                     val k = size.width / WATCH_W
