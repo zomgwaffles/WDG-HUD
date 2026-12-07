@@ -79,6 +79,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 
+/** WDGWars profile card SVG width / height, measured from RC21 on the phone. */
+private const val PROFILE_CARD_ASPECT = 2.4f
+
 @Suppress("DEPRECATION")
 class MainActivity : ComponentActivity() {
     companion object {
@@ -3245,8 +3248,8 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
+                        // Operator profile: the WDGWars card on its own, no panel, title or border.
                         if (websiteLoginVerified && profileCardUrl.isNotEmpty()) {
-                            HudPanel("OPERATOR PROFILE", "00", HudGreen) {
                                 key(profileCardUrl) {
                                     AndroidView(
                                         factory = { context ->
@@ -3262,12 +3265,10 @@ class MainActivity : ComponentActivity() {
                                                 )
                                             }
                                         },
-                                        modifier = Modifier.fillMaxWidth()
-                                            .height(220.dp)
-                                            .border(1.dp, HudBorder, RoundedCornerShape(5.dp))
+                                        // The card image is about 2.4:1; size the view to it so no empty band shows below.
+                                        modifier = Modifier.fillMaxWidth().aspectRatio(PROFILE_CARD_ASPECT)
                                     )
                                 }
-                            }
                         }
 
 
