@@ -51,11 +51,10 @@ internal fun PhoneHudPanel(tiles25: List<M.Tile>?, heading: Int) {
     // -1 = grid; else the 5x5 slot shown in SECTOR INTEL (follows GPS, like the watch).
     var intelSlot by rememberSaveable { mutableStateOf(-1) }
     Column {
-        // 3x3 on the left edge, 5x5 on the right; "BACK" between them in SECTOR INTEL.
+        // 3x3 on the left edge, 5x5 on the right. Tapping SECTOR INTEL goes back.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
             HudChip("3×3", !five && intelSlot < 0) { five = false; intelSlot = -1 }
-            if (intelSlot >= 0) HudChip("◂ BACK", false) { intelSlot = -1 }
             HudChip("5×5", five && intelSlot < 0) { five = true; intelSlot = -1 }
         }
         Spacer(Modifier.height(12.dp))
