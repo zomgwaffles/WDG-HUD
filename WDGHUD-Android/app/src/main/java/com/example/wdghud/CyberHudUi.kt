@@ -135,6 +135,8 @@ internal fun HudPanel(
             drawLine(accent, androidx.compose.ui.geometry.Offset(w, h - l), androidx.compose.ui.geometry.Offset(w, h), strokeWidth = s)
         }
         Column(modifier = Modifier.padding(horizontal = 15.dp, vertical = 14.dp)) {
+            // An empty title and index draw no title row (the phone HUD panel).
+            if (title.isNotEmpty() || index.isNotEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Box(Modifier.size(width = 5.dp, height = 13.dp).background(accent))
                 Spacer(Modifier.width(9.dp))
@@ -152,6 +154,7 @@ internal fun HudPanel(
             Spacer(Modifier.height(10.dp))
             HorizontalDivider(thickness = 1.dp, color = HudBorder)
             Spacer(Modifier.height(12.dp))
+            }
             content()
         }
     }

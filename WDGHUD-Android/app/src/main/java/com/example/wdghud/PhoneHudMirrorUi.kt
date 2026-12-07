@@ -3,6 +3,7 @@ package com.example.wdghud
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -25,7 +26,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -46,12 +50,14 @@ internal fun PhoneHudPanel(tiles25: List<M.Tile>?, heading: Int) {
     // -1 = grid; else the 5x5 slot shown in SECTOR INTEL (follows GPS, like the watch).
     var intelSlot by rememberSaveable { mutableStateOf(-1) }
     Column {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // 3x3 on the left edge, 5x5 on the right; "BACK" between them in SECTOR INTEL.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
             HudChip("3×3", !five && intelSlot < 0) { five = false; intelSlot = -1 }
+            if (intelSlot >= 0) HudChip("◂ BACK", false) { intelSlot = -1 }
             HudChip("5×5", five && intelSlot < 0) { five = true; intelSlot = -1 }
-            if (intelSlot >= 0) HudChip("SECTOR INTEL", true) { intelSlot = -1 }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
         Canvas(Modifier.fillMaxWidth().aspectRatio(WATCH_W / WATCH_H)
             .pointerInput(five, intelSlot, tiles25 != null) {
                 detectTapGestures { tap ->
@@ -79,9 +85,14 @@ internal fun PhoneHudPanel(tiles25: List<M.Tile>?, heading: Int) {
 private fun HudChip(label: String, on: Boolean, onClick: () -> Unit) {
     val cyan = Color(M.argb(M.CYAN_AP))
     val grey = Color(M.argb(M.GREY))
-    Text(label, color = if (on) cyan else grey, fontFamily = FontFamily.Monospace, fontSize = 12.sp,
-        modifier = Modifier.border(1.dp, if (on) cyan else grey, RoundedCornerShape(4.dp))
-            .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 4.dp))
+    val shape = RoundedCornerShape(6.dp)
+    // Selected: solid cyan with black text. Other: cyan outline, so both read as buttons.
+    Text(label, color = if (on) Color.Black else cyan, fontFamily = FontFamily.Monospace,
+        fontSize = 20.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.clip(shape)
+            .background(if (on) cyan else Color.Transparent)
+            .border(2.dp, if (on) cyan else grey, shape)
+            .clickable(onClick = onClick).padding(horizontal = 26.dp, vertical = 10.dp))
 }
 
 private fun hit3x3(x: Float, y: Float): Int {
