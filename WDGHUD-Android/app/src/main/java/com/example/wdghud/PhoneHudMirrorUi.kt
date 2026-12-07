@@ -120,9 +120,10 @@ internal sealed interface GangState {
 /**
  * The watch GANG and MEMBERS screens. INFO / MEMBERS switch between them;
  * on MEMBERS tap the left or right of the bottom row to page, as on the watch.
+ * A tap on the GANG INFO screen calls [onBack] (back to the profile card).
  */
 @Composable
-internal fun PhoneGangPanel(state: GangState) {
+internal fun PhoneGangPanel(state: GangState, onBack: (() -> Unit)? = null) {
     var members by rememberSaveable { mutableStateOf(false) }
     var page by rememberSaveable { mutableStateOf(0) }
     val count = (state as? GangState.Loaded)?.team?.members?.size ?: 0
@@ -137,9 +138,9 @@ internal fun PhoneGangPanel(state: GangState) {
         }
         Spacer(Modifier.height(12.dp))
         Canvas(Modifier.fillMaxWidth().aspectRatio(WATCH_W / WATCH_H).clipToBounds()
-            .pointerInput(members, pages) {
+            .pointerInput(members, pages, onBack != null) {
                 detectTapGestures { tap ->
-                    if (!members) return@detectTapGestures
+                    if (!members) { onBack?.invoke(); return@detectTapGestures }
                     val k = size.width / WATCH_W
                     val x = tap.x / k
                     val y = tap.y / k

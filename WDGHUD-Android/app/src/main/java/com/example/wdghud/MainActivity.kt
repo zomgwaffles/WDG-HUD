@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.text.font.FontFamily
@@ -3065,6 +3066,7 @@ class MainActivity : ComponentActivity() {
                         .safeDrawingPadding()
                 ) {
                     // FIX: pinned above ALL other controls, including the profile card.
+                    var showGang by rememberSaveable { mutableStateOf(false) }
                     HudAppHeader(connected = ready, gpsFix = gpsActive, driving = drivingSessionActive)
 
                     Column(
@@ -3074,8 +3076,12 @@ class MainActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         // Operator profile: the WDGWars card on its own, no panel, title or border.
-                        if (websiteLoginVerified && profileCardUrl.isNotEmpty()) {
-                                key(profileCardUrl) {
+                        // Tap the card for the gang (GANG / MEMBERS); tap GANG INFO to go back.
+                        val hasCard = websiteLoginVerified && profileCardUrl.isNotEmpty()
+                        if (hasCard && !showGang) {
+                            key(profileCardUrl) {
+                                // The card image is about 2.4:1; size the view to it so no empty band shows below.
+                                Box(Modifier.fillMaxWidth().aspectRatio(PROFILE_CARD_ASPECT)) {
                                     AndroidView(
                                         factory = { context ->
                                             WebView(context).apply {
@@ -3090,10 +3096,18 @@ class MainActivity : ComponentActivity() {
                                                 )
                                             }
                                         },
-                                        // The card image is about 2.4:1; size the view to it so no empty band shows below.
-                                        modifier = Modifier.fillMaxWidth().aspectRatio(PROFILE_CARD_ASPECT)
+                                        modifier = Modifier.fillMaxSize()
                                     )
+                                    // Transparent layer over the WebView so a tap reaches us.
+                                    Box(Modifier.matchParentSize().clickable { showGang = true })
                                 }
+                            }
+                        } else {
+                            HudPanel("", "", HudCyan) {
+                                @Suppress("UNUSED_VARIABLE") val tick = mirrorTick
+                                PhoneGangPanel(phoneGangState(),
+                                    onBack = if (hasCard) ({ showGang = false }) else null)
+                            }
                         }
 
                         HudPanel("", "", HudCyan) {
@@ -3102,11 +3116,6 @@ class MainActivity : ComponentActivity() {
                             Spacer(Modifier.height(8.dp))
                             Text(phoneHudStatus(), color = HudText,
                                 fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                        }
-
-                        HudPanel("", "", HudCyan) {
-                            @Suppress("UNUSED_VARIABLE") val tick = mirrorTick
-                            PhoneGangPanel(phoneGangState())
                         }
 
                         // State lives in the header; green while a session runs.
