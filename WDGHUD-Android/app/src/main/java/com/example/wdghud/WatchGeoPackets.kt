@@ -42,26 +42,8 @@ internal object WatchGeoPackets {
             if (count > 0) hist[level] = count.toInt()
         }
         if (sum != total) return null
-        // G5A42: authenticated AP counts and gang ownership are independent.
-        // Missing/invalid ownership must NEVER discard otherwise valid AP data.
-        // Use explicit UNKNOWN + neutral grey until official gang data arrives.
-        val suppliedName = gangName?.trim()
-        val isUnclaimed = suppliedName == "UNCLAIMED"
-        val officialColorValid = officialColor != null &&
-            officialColor.matches(Regex("#[0-9a-fA-F]{6}"))
-        val verifiedName = when {
-            isUnclaimed -> "UNCLAIMED"
-            suppliedName != null && suppliedName.isNotBlank() && suppliedName != "UNKNOWN" &&
-                suppliedName.length <= 96 && officialColorValid -> suppliedName
-            else -> "UNKNOWN"
-        }
-        val color = if (isUnclaimed || verifiedName == "UNKNOWN") 0x8410 else {
-            val hex = officialColor ?: return null
-            val rgb = hex.substring(1).toInt(16)
-            (((rgb shr 19) and 31) shl 11) or
-                (((rgb shr 10) and 63) shl 5) or
-                ((rgb shr 3) and 31)
-        }
+        val verifiedName = verifiedGangName(gangName, officialColor)
+        val color = frameColor565(gangName, officialColor)
         val ascii = verifiedName.map { c ->
             if (c.code in 32..126 && c != ',') c else '?'
         }.joinToString("").ifEmpty { "UNKNOWN" }.take(96)
@@ -74,6 +56,32 @@ internal object WatchGeoPackets {
             add("K,E")
         }
     } catch (_: Exception) { null }
+    }
+
+    // G5A42: authenticated AP counts and gang ownership are independent.
+    // Missing/invalid ownership must NEVER discard otherwise valid AP data.
+    // Use explicit UNKNOWN + neutral grey until official gang data arrives.
+    fun verifiedGangName(gangName: String?, officialColor: String?): String {
+        val suppliedName = gangName?.trim()
+        val officialColorValid = officialColor != null &&
+            officialColor.matches(Regex("#[0-9a-fA-F]{6}"))
+        return when {
+            suppliedName == "UNCLAIMED" -> "UNCLAIMED"
+            suppliedName != null && suppliedName.isNotBlank() && suppliedName != "UNKNOWN" &&
+                suppliedName.length <= 96 && officialColorValid -> suppliedName
+            else -> "UNKNOWN"
+        }
+    }
+
+    /** The RGB565 tile frame color the watch is sent (also used by the phone HUD). */
+    fun frameColor565(gangName: String?, officialColor: String?): Int {
+        val name = verifiedGangName(gangName, officialColor)
+        if (name == "UNCLAIMED" || name == "UNKNOWN") return 0x8410
+        // A verified name implies a valid #RRGGBB color.
+        val rgb = officialColor!!.substring(1).toInt(16)
+        return (((rgb shr 19) and 31) shl 11) or
+            (((rgb shr 10) and 63) shl 5) or
+            ((rgb shr 3) and 31)
     }
 
     /** Greedy split of the level histogram into K,P packets within the limits. */

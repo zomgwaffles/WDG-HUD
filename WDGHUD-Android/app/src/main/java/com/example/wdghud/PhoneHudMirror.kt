@@ -1,76 +1,92 @@
 package com.example.wdghud
 
-import com.example.wdghud.geometry.SectorId
+import kotlin.math.floor
 
 /**
- * Phone-side mirror of the watch 3x3, for telling "the phone has no data"
- * apart from "the watch was not updated". Pure rules, no Android/UI.
+ * Phone copy of the watch 3x3 HUD (WDGHeadsUp/src/Display.cpp draw3x3Screen
+ * and draw3x3Tile, GeoSectorCache.cpp assignVisible). Pure rules, no UI.
  *
- * Per square it answers three questions:
- *  - phone: does the phone hold a validated record, and how old is it?
- *  - fetching: is the phone requesting this sector from WDGWars right now?
- *  - watch: has the watch ACKed the phone's current record for it?
+ * The phone draws what IT holds; the watch draws what it was sent. Same
+ * picture on both = all good. "?" on the phone = the phone has no data for
+ * that sector (a fetch problem). Data on the phone but "?" on the watch = the
+ * watch was not updated.
  */
 internal object PhoneHudMirror {
-    enum class PhoneState { FRESH, STALE, MISSING }
-
-    enum class WatchState {
-        /** Watch ACKed the phone's current record (K,E -> KE:OK). */
-        ON_WATCH,
-        /** In the BLE queue to the watch right now. */
-        SENDING,
-        /** Phone has data the watch has not confirmed: a watch-side problem. */
-        NOT_ON_WATCH,
-        /** Phone has nothing to send yet: a data/fetch problem. */
-        NO_DATA
-    }
-
-    data class Record(val total: Long, val fetchedAtMs: Long)
+    /** RGB565, as the watch uses them. */
+    const val BG = 0x0000
+    const val PANEL = 0x1082
+    const val WHITE = 0xFFFF
+    const val GREY = 0x8410
+    const val YELLOW_AP = 0xFFE0
+    const val CYAN_AP = 0x07FF
 
     data class Tile(
-        val id: SectorId,
-        val center: Boolean,
-        val total: Long?,
-        val ageMs: Long?,
-        val phone: PhoneState,
-        val fetching: Boolean,
-        val watch: WatchState
+        /** False draws the watch's grey "?" / UNKNOWN tile. */
+        val available: Boolean,
+        val total: Long = 0,
+        val frame565: Int = GREY,
+        /** 0 = none; else 1..10, drawn as the top-right square. */
+        val hardestTier: Int = 0,
+        /** Up to three (tier, count), most APs first; watch tie order. */
+        val topTiers: List<Pair<Int, Long>> = emptyList(),
+        /** Phone-only marker: WDGWars request for this sector in flight. */
+        val fetching: Boolean = false
     )
 
-    /** Nine tiles in watch order: north row first, west to east. */
-    fun tiles(
-        center: SectorId,
-        nowMs: Long,
-        ttlMs: Long,
-        record: (SectorId) -> Record?,
-        fetching: (SectorId) -> Boolean,
-        onWatch: (SectorId) -> Boolean,
-        sending: (SectorId) -> Boolean
-    ): List<Tile> {
-        val out = ArrayList<Tile>(9)
-        for (dn in 1 downTo -1) for (de in -1..1) {
-            val id = SectorId(center.north + dn, center.east + de)
-            val r = record(id)
-            val age = r?.let { (nowMs - it.fetchedAtMs).coerceAtLeast(0L) }
-            val phone = when {
-                r == null -> PhoneState.MISSING
-                age!! >= ttlMs -> PhoneState.STALE
-                else -> PhoneState.FRESH
-            }
-            val watch = when {
-                r == null -> WatchState.NO_DATA
-                onWatch(id) -> WatchState.ON_WATCH
-                sending(id) -> WatchState.SENDING
-                else -> WatchState.NOT_ON_WATCH
-            }
-            out += Tile(id, dn == 0 && de == 0, r?.total, age, phone, fetching(id), watch)
-        }
-        return out
+    /** Display.cpp tierColor(). */
+    fun tierColor565(tier: Int): Int = when (tier) {
+        1 -> 0x7CD6; 2 -> 0x06FE; 3 -> 0x2F4E; 4 -> 0xFF05; 5 -> 0xFC85
+        6 -> 0xF9E8; 7 -> 0xFA36; 8 -> 0xB35F; 9 -> 0x7ABF; 10 -> WHITE
+        else -> GREY
     }
 
-    /** Short age for a tile: 45s, 12m, 3h, 2d. */
+    /** RGB565 -> opaque ARGB8888 for Android drawing. */
+    fun argb(c565: Int): Int {
+        val r = (c565 shr 11) and 31
+        val g = (c565 shr 5) and 63
+        val b = c565 and 31
+        return (0xFF shl 24) or ((r * 255 / 31) shl 16) or ((g * 255 / 63) shl 8) or (b * 255 / 31)
+    }
+
+    /** Tier sums: T1 = L1-10 ... T10 = L91+ (levels above 100 count as T10). */
+    fun tierCounts(levels: Map<Int, Long>): LongArray {
+        val counts = LongArray(11)
+        levels.forEach { (level, count) ->
+            if (level in 1..255 && count > 0) counts[minOf((level - 1) / 10 + 1, 10)] += count
+        }
+        return counts
+    }
+
+    /** assignVisible(): top three tiers, the same insertion and tie order. */
+    fun topTiers(counts: LongArray): List<Pair<Int, Long>> {
+        val best = IntArray(3)
+        for (tier in 1..10) if (counts[tier] > 0) {
+            for (j in 0 until 3) if (best[j] == 0 || counts[tier] > counts[best[j]]) {
+                for (k in 2 downTo j + 1) best[k] = best[k - 1]
+                best[j] = tier
+                break
+            }
+        }
+        return best.filter { it > 0 }.map { it to counts[it] }
+    }
+
+    fun hardestTier(counts: LongArray): Int = (10 downTo 1).firstOrNull { counts[it] > 0 } ?: 0
+
+    fun tile(levels: Map<Int, Long>?, total: Long?, frame565: Int, fetching: Boolean): Tile {
+        if (levels == null || total == null || total < 0) return Tile(available = false, fetching = fetching)
+        val counts = tierCounts(levels)
+        return Tile(true, total, frame565, hardestTier(counts), topTiers(counts), fetching)
+    }
+
+    /** tickLiveHeading(): eight octants; only a valid bearing at >= 5 mph moves it. */
+    fun nextHeading(current: Int, bearing: Float?, speedMph: Double): Int {
+        if (bearing == null || speedMph < 5.0) return current
+        return floor((bearing + 22.5) / 45.0).toInt().mod(8)
+    }
+
+    /** Short age for the status line: 45s, 12m, 3h, 2d. */
     fun ageLabel(ageMs: Long): String {
-        val s = ageMs / 1000L
+        val s = ageMs.coerceAtLeast(0L) / 1000L
         return when {
             s < 60L -> "${s}s"
             s < 3_600L -> "${s / 60L}m"
@@ -79,18 +95,30 @@ internal object PhoneHudMirror {
         }
     }
 
-    /** One-line summary under the grid. */
-    fun summary(tiles: List<Tile>): String {
-        val missing = tiles.count { it.phone == PhoneState.MISSING }
-        val stale = tiles.count { it.phone == PhoneState.STALE }
-        val notOnWatch = tiles.count { it.watch == WatchState.NOT_ON_WATCH || it.watch == WatchState.SENDING }
-        val fetching = tiles.count { it.fetching }
-        return buildList {
-            add("PHONE ${9 - missing}/9")
-            if (stale > 0) add("$stale STALE")
-            add("WATCH ${tiles.count { it.watch == WatchState.ON_WATCH }}/9")
-            if (notOnWatch > 0) add("$notOnWatch TO SEND")
-            if (fetching > 0) add("FETCHING")
-        }.joinToString(" · ")
-    }
+    /** "T4:12" text and its size as the watch picks them. */
+    fun tierLine(tier: Int, count: Long): String = "T$tier:$count"
+    fun tierTextSize(line: String): Int = if (line.length <= 9) 2 else 1
+    fun totalTextSize(total: Long): Int = if (total.toString().length > 5) 1 else 2
+
+    /** Center-arrow 22x22 masks from Display.cpp (bit x = column x), N, NE ... NW. */
+    val ARROW: Array<IntArray> = arrayOf(
+        intArrayOf(0x000C00, 0x001E00, 0x001E00, 0x003F00, 0x003F00, 0x003F00, 0x007F80, 0x007F80, 0x00FFC0, 0x00FFC0, 0x01FFE0,
+            0x01FFE0, 0x03FFF0, 0x03FFF0, 0x07FFF8, 0x07FFF8, 0x0FFFFC, 0x0FFFFC, 0x1FFFFE, 0x1FFFFE, 0x3FFFFF, 0x3FFFFF),
+        intArrayOf(0x300000, 0x1E0000, 0x1F8000, 0x1FF800, 0x0FFF00, 0x0FFFC0, 0x07FFF8, 0x07FFFF, 0x07FFFE, 0x03FFF0, 0x03FF80,
+            0x03FC00, 0x01FC00, 0x01F800, 0x01F800, 0x00F800, 0x00F000, 0x00F000, 0x007000, 0x006000, 0x002000, 0x002000),
+        intArrayOf(0x000001, 0x000007, 0x00001E, 0x00007E, 0x0001FC, 0x000FFC, 0x003FF8, 0x00FFF8, 0x03FFF0, 0x0FFFF0, 0x3FFFE0,
+            0x3FFFE0, 0x0FFFF0, 0x03FFF0, 0x00FFF8, 0x003FF8, 0x000FFC, 0x0001FC, 0x00007E, 0x00001E, 0x000007, 0x000001),
+        intArrayOf(0x002000, 0x002000, 0x006000, 0x007000, 0x00F000, 0x00F000, 0x00F800, 0x01F800, 0x01F800, 0x01FC00, 0x03FC00,
+            0x03FF80, 0x03FFF0, 0x07FFFE, 0x07FFFF, 0x07FFF8, 0x0FFFC0, 0x0FFF00, 0x1FF800, 0x1F8000, 0x1E0000, 0x300000),
+        intArrayOf(0x3FFFFF, 0x3FFFFF, 0x1FFFFE, 0x1FFFFE, 0x0FFFFC, 0x0FFFFC, 0x07FFF8, 0x07FFF8, 0x03FFF0, 0x03FFF0, 0x01FFE0,
+            0x01FFE0, 0x00FFC0, 0x00FFC0, 0x007F80, 0x007F80, 0x003F00, 0x003F00, 0x003F00, 0x001E00, 0x001E00, 0x000C00),
+        intArrayOf(0x000100, 0x000100, 0x000180, 0x000380, 0x0003C0, 0x0003C0, 0x0007C0, 0x0007E0, 0x0007E0, 0x000FE0, 0x000FF0,
+            0x007FF0, 0x03FFF0, 0x1FFFF8, 0x3FFFF8, 0x07FFF8, 0x00FFFC, 0x003FFC, 0x0007FE, 0x00007E, 0x00001E, 0x000003),
+        intArrayOf(0x200000, 0x380000, 0x1E0000, 0x1F8000, 0x0FE000, 0x0FFC00, 0x07FF00, 0x07FFC0, 0x03FFF0, 0x03FFFC, 0x01FFFF,
+            0x01FFFF, 0x03FFFC, 0x03FFF0, 0x07FFC0, 0x07FF00, 0x0FFC00, 0x0FE000, 0x1F8000, 0x1E0000, 0x380000, 0x200000),
+        intArrayOf(0x000003, 0x00001E, 0x00007E, 0x0007FE, 0x003FFC, 0x00FFFC, 0x07FFF8, 0x3FFFF8, 0x1FFFF8, 0x03FFF0, 0x007FF0,
+            0x000FF0, 0x000FE0, 0x0007E0, 0x0007E0, 0x0007C0, 0x0003C0, 0x0003C0, 0x000380, 0x000180, 0x000100, 0x000100)
+    )
+    val ARROW_CENTER_X = intArrayOf(207, 272, 272, 272, 207, 142, 142, 142)
+    val ARROW_CENTER_Y = intArrayOf(195, 195, 254, 313, 313, 313, 254, 195)
 }

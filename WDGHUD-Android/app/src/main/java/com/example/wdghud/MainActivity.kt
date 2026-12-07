@@ -298,40 +298,50 @@ class MainActivity : ComponentActivity() {
     // Phone HUD mirror: recompose the 3x3 status grid twice a second.
     private var mirrorTick by mutableStateOf(0L)
 
+    /** Heading arrow on the phone HUD; same rule as the watch (>= 5 mph). */
+    private var phoneHudHeading by mutableStateOf(0)
+    /** Last time WDGWars answered a sector request from this screen. */
+    private var lastPhoneFetchOkMs = 0L
+
+    /** The 3x3 the phone holds, in watch order (north row first, west to east). */
     private fun phoneHudTiles(): List<PhoneHudMirror.Tile>? {
         val center = desiredWatchCenter ?: return null
-        val now = android.os.SystemClock.elapsedRealtime()
         val inFlight = fiveByFivePrefetch.inFlight
-        return PhoneHudMirror.tiles(center, now, detailCacheTtlMs,
-            record = { id ->
-                val (lat, lon) = WdgWarsGrid.queryPoint(id)
-                detailCache[detailCacheKey(lat, lon)]?.let { cached ->
-                    val total = try { org.json.JSONObject(cached.payload).optLong("total", -1L) }
-                        catch (_: Exception) { -1L }
-                    if (total >= 0L) PhoneHudMirror.Record(total, cached.fetchedAtMs) else null
-                }
-            },
-            fetching = { it == inFlight },
-            onWatch = { id ->
-                ready && geoCacheSupported && run {
-                    val (lat, lon) = WdgWarsGrid.queryPoint(id)
-                    val cached = detailCache[detailCacheKey(lat, lon)] ?: return@run false
-                    val (gang, color) = territoryForCache[id] ?: (null to null)
-                    !geoPackets.needsDelivery(id, cached.payload, gang, color)
-                }
-            },
-            sending = { ready && geoPackets.isQueued(it) })
+        val out = ArrayList<PhoneHudMirror.Tile>(9)
+        for (dn in 1 downTo -1) for (de in -1..1) {
+            val id = SectorId(center.north + dn, center.east + de)
+            val (lat, lon) = WdgWarsGrid.queryPoint(id)
+            val cached = detailCache[detailCacheKey(lat, lon)]
+            var levels: Map<Int, Long>? = null
+            var total: Long? = null
+            if (cached != null && WatchGeoPackets.build(id, cached.payload) != null) {
+                try {
+                    val obj = org.json.JSONObject(cached.payload)
+                    total = obj.optLong("total", -1L)
+                    val arr = obj.optJSONArray("levels")
+                    levels = buildMap {
+                        if (arr != null) for (i in 0 until arr.length()) {
+                            val e = arr.optJSONObject(i) ?: continue
+                            put(e.optInt("lvl", 0), e.optLong("c", 0L))
+                        }
+                    }
+                } catch (_: Exception) { levels = null; total = null }
+            }
+            val (gang, color) = territoryForCache[id] ?: (null to null)
+            out += PhoneHudMirror.tile(levels, total,
+                WatchGeoPackets.frameColor565(gang, color), id == inFlight)
+        }
+        return out
     }
 
-    private fun watchCenterText(): String {
-        val gps = desiredWatchCenter ?: return "WAITING FOR GPS"
-        val watch = lastAcknowledgedCenter
-        return when {
-            !ready -> "WATCH NOT CONNECTED"
-            watch == gps -> "WATCH FOLLOWING GPS · ${gps.north},${gps.east}"
-            watch == null -> "WATCH NOT CENTERED YET · GPS ${gps.north},${gps.east}"
-            else -> "WATCH AT ${watch.north},${watch.east} · GPS ${gps.north},${gps.east}"
-        }
+    private fun phoneHudStatus(): String {
+        if (desiredWatchCenter == null) return "PHONE // WAITING FOR GPS"
+        val now = android.os.SystemClock.elapsedRealtime()
+        val fetching = fiveByFivePrefetch.inFlight
+        val last = if (lastPhoneFetchOkMs == 0L) "none yet"
+            else "${PhoneHudMirror.ageLabel(now - lastPhoneFetchOkMs)} ago"
+        return if (fetching != null) "PHONE // ↓ FETCHING ${fetching.north},${fetching.east} · last answer $last"
+            else "PHONE // IDLE · last WDGWars answer $last"
     }
 
     private val geoPump = object : Runnable {
@@ -438,6 +448,7 @@ class MainActivity : ComponentActivity() {
                 val (lat, lon) = WdgWarsGrid.queryPoint(id)
                 val cacheKey = detailCacheKey(lat, lon)
                 SectorUnavailableBackoff.succeeded(id)
+                lastPhoneFetchOkMs = android.os.SystemClock.elapsedRealtime()
                 if ((detailCache[cacheKey]?.fetchedAtMs ?: -1L) < record.fetchedAtMs) {
                     detailCache[cacheKey] = CachedDetail(record.payload, record.fetchedAtMs)
                     SectorCacheStore.saveOne(this@MainActivity, cacheKey,
@@ -905,6 +916,7 @@ class MainActivity : ComponentActivity() {
             val movingBearing = location.hasBearing() && location.hasSpeed() &&
                     location.speed >= 0.9f
             if (movingBearing) lastReliableBearing = location.bearing
+            phoneHudHeading = PhoneHudMirror.nextHeading(phoneHudHeading, lastReliableBearing, speedMph)
             val bearing = if (movingBearing) {
                 "%.0f°".format(Locale.US, location.bearing)
             } else {
@@ -3047,21 +3059,10 @@ class MainActivity : ComponentActivity() {
                     ) {
                         HudPanel("PHONE HUD / WATCH MIRROR", "3×3", HudCyan) {
                             @Suppress("UNUSED_VARIABLE") val tick = mirrorTick
-                            HudReadout("GRID", watchCenterText(),
-                                if (ready && lastAcknowledgedCenter == desiredWatchCenter) HudGreen else HudYellow)
-                            Spacer(Modifier.height(10.dp))
-                            val tiles = phoneHudTiles()
-                            if (tiles == null) {
-                                Text("Waiting for a GPS fix", color = HudMuted,
-                                    fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                            } else {
-                                PhoneHudGrid(tiles)
-                                Spacer(Modifier.height(8.dp))
-                                Text(PhoneHudMirror.summary(tiles), color = HudText,
-                                    fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                                Spacer(Modifier.height(6.dp))
-                                PhoneHudLegend()
-                            }
+                            PhoneHudScreen(phoneHudTiles(), phoneHudHeading)
+                            Spacer(Modifier.height(8.dp))
+                            Text(phoneHudStatus(), color = HudText,
+                                fontFamily = FontFamily.Monospace, fontSize = 11.sp)
                         }
 
                         if (websiteLoginVerified && profileCardUrl.isNotEmpty()) {
