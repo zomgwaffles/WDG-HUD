@@ -3065,6 +3065,14 @@ class MainActivity : ComponentActivity() {
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        HudPanel("", "", HudCyan) {
+                            @Suppress("UNUSED_VARIABLE") val tick = mirrorTick
+                            PhoneHudPanel(phoneHudTiles(), phoneHudHeading)
+                            Spacer(Modifier.height(8.dp))
+                            Text(phoneHudStatus(), color = HudText,
+                                fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                        }
+
                         // State lives in the header; green while a session runs.
                         HudPanel(
                             if (drivingSessionActive) "DRIVING SESSION // ACTIVE" else "DRIVING SESSION // INACTIVE",
@@ -3076,14 +3084,6 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 if (drivingSessionActive) stopDrivingSession() else startDrivingSession()
                             }
-                        }
-
-                        HudPanel("", "", HudCyan) {
-                            @Suppress("UNUSED_VARIABLE") val tick = mirrorTick
-                            PhoneHudPanel(phoneHudTiles(), phoneHudHeading)
-                            Spacer(Modifier.height(8.dp))
-                            Text(phoneHudStatus(), color = HudText,
-                                fontFamily = FontFamily.Monospace, fontSize = 11.sp)
                         }
 
                         // Link state lives in the header; BLE STATUS below still shows scanning / handshake.
