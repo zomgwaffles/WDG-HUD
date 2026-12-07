@@ -56,6 +56,7 @@ internal fun PhoneHudPanel(tiles25: List<M.Tile>?, heading: Int) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
             HudChip("3×3", !five && intelSlot < 0) { five = false; intelSlot = -1 }
+            HudRowLabel("GRID")
             HudChip("5×5", five && intelSlot < 0) { five = true; intelSlot = -1 }
         }
         Spacer(Modifier.height(12.dp))
@@ -99,6 +100,126 @@ private fun HudChip(label: String, on: Boolean, onClick: () -> Unit) {
             .background(if (on) cyan else Color.Transparent)
             .border(2.dp, if (on) cyan else grey, shape)
             .clickable(onClick = onClick).padding(horizontal = 26.dp, vertical = 10.dp))
+}
+
+@Composable
+private fun HudRowLabel(text: String) {
+    Text(text, color = Color(M.argb(M.CYAN_AP)), fontFamily = FontFamily.Monospace,
+        fontSize = 20.sp, fontWeight = FontWeight.Bold)
+}
+
+/** What the phone knows about the operator's gang, for the GANG / MEMBERS screens. */
+internal sealed interface GangState {
+    /** No snapshot yet: the watch shows NO CACHED GANG. */
+    data object NotLoaded : GangState
+    /** WDGWars answered 404: NO GANG FOUND. */
+    data object NoGang : GangState
+    data class Loaded(val team: TeamProfileWire.Team) : GangState
+}
+
+/**
+ * The watch GANG and MEMBERS screens. INFO / MEMBERS switch between them;
+ * on MEMBERS tap the left or right of the bottom row to page, as on the watch.
+ */
+@Composable
+internal fun PhoneGangPanel(state: GangState) {
+    var members by rememberSaveable { mutableStateOf(false) }
+    var page by rememberSaveable { mutableStateOf(0) }
+    val count = (state as? GangState.Loaded)?.team?.members?.size ?: 0
+    val pages = M.memberPages(count)
+    if (page >= pages) page = pages - 1
+    Column {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            HudChip("INFO", !members) { members = false }
+            HudRowLabel("GANG")
+            HudChip("MEMBERS", members) { members = true }
+        }
+        Spacer(Modifier.height(12.dp))
+        Canvas(Modifier.fillMaxWidth().aspectRatio(WATCH_W / WATCH_H).clipToBounds()
+            .pointerInput(members, pages) {
+                detectTapGestures { tap ->
+                    if (!members) return@detectTapGestures
+                    val k = size.width / WATCH_W
+                    val x = tap.x / k
+                    val y = tap.y / k
+                    if (y < 425) return@detectTapGestures
+                    when {
+                        x < 160 -> members = false          // "< TEAM"
+                        x < 260 -> if (page > 0) page--     // "<"
+                        else -> if (page + 1 < pages) page++ // ">"
+                    }
+                }
+            }) {
+            drawRect(Color(M.argb(M.BG)))
+            if (members) drawMembers(state, page, pages) else drawGang(state)
+        }
+    }
+}
+
+private fun DrawScope.gangName(team: TeamProfileWire.Team, y: Float, k: Float) {
+    val lines = M.teamNameLines(team.name)
+    val color = M.teamColor565(team.color)
+    watchText(lines.line1, lines.size, color, k, centerIn = 0f to WATCH_W, y = y)
+    lines.line2?.let { watchText(it, lines.size, color, k, centerIn = 0f to WATCH_W, y = y + 20) }
+}
+
+/** Display.cpp drawTeamScreen (clock and battery are watch-only). */
+private fun DrawScope.drawGang(state: GangState) {
+    val k = size.width / WATCH_W
+    watchText("GANG", 3, M.CYAN_AP, k, centerIn = 0f to WATCH_W, y = 7f)
+    when (state) {
+        GangState.NoGang -> watchText("NO GANG FOUND", 2, M.YELLOW_AP, k, x = 112f, y = 207f)
+        GangState.NotLoaded -> watchText("NO CACHED GANG", 2, M.GREY, k, centerIn = 0f to WATCH_W, y = 207f)
+        is GangState.Loaded -> {
+            val team = state.team
+            gangName(team, 78f, k)
+            val rankY = M.teamRankY(team.name).toFloat()
+            listOf(Triple("RANK:", team.rank.toLong(), rankY),
+                Triple("MEMBERS:", team.members.size.toLong(), rankY + 27)).forEach { (label, value, y) ->
+                val number = M.teamNumber(value)
+                watchText(label, 2, M.WHITE, k, x = 100f, y = y)
+                watchText(number, 2, if (label[0] == 'R') M.YELLOW_AP else M.CYAN_AP, k,
+                    x = 262f - number.length * 12, y = y)
+            }
+            rect(M.CYAN_AP, 48f, 188f, 314f, 2f, k)
+            listOf("WI-FI" to team.wifi, "BLE" to team.ble, "TOTAL" to team.total, "CREDITS" to team.credits)
+                .forEachIndexed { i, (label, value) ->
+                    val y = 213f + i * 42
+                    val number = M.teamNumber(value)
+                    watchText(label, 2, M.WHITE, k, x = 100f, y = y)
+                    watchText(number, 2, M.CYAN_AP, k, x = 324f - number.length * 12, y = y)
+                }
+        }
+    }
+    drawCircuitFrame(k)
+}
+
+/** Display.cpp drawMembersScreen, 4 members per page as the phone sends them. */
+private fun DrawScope.drawMembers(state: GangState, page: Int, pages: Int) {
+    val k = size.width / WATCH_W
+    watchText("MEMBERS", 3, M.CYAN_AP, k, centerIn = 0f to WATCH_W, y = 7f)
+    val team = (state as? GangState.Loaded)?.team
+    if (team != null) {
+        gangName(team, 65f, k)
+        watchText("RANK: ${M.teamNumber(team.rank.toLong())}", 2, M.YELLOW_AP, k,
+            centerIn = 0f to WATCH_W, y = 119f)
+        team.members.drop(page * TeamProfileWire.PAGE_SIZE).take(TeamProfileWire.PAGE_SIZE)
+            .forEachIndexed { i, member ->
+                val y = 145f + i * 34
+                watchText(member.username, 2, M.WHITE, k, x = 54f, y = y)
+                watchText(M.roleName(member.role), 1, M.YELLOW_AP, k, x = 54f, y = y + 19)
+                watchText("AP ${M.teamNumber(member.total)}", 1, M.CYAN_AP, k, x = 270f, y = y + 19)
+            }
+    } else {
+        watchText(if (state == GangState.NoGang) "NO GANG FOUND" else "MEMBERS UNAVAILABLE", 2,
+            M.YELLOW_AP, k, centerIn = 0f to WATCH_W, y = 250f)
+    }
+    watchText("< TEAM", 2, M.CYAN_AP, k, x = 48f, y = 444f)
+    if (page > 0) watchText("<", 2, M.CYAN_AP, k, x = 175f, y = 444f)
+    if (page + 1 < pages) watchText(">", 2, M.CYAN_AP, k, x = 347f, y = 444f)
+    watchText("PAGE ${page + 1}/$pages", 1, M.WHITE, k, x = 218f, y = 449f)
+    drawCircuitFrame(k)
 }
 
 private fun hit3x3(x: Float, y: Float): Int {

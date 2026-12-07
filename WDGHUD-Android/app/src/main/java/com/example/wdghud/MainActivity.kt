@@ -338,6 +338,13 @@ class MainActivity : ComponentActivity() {
         return out
     }
 
+    /** The gang snapshot the phone holds (the same one it sends the watch). */
+    private fun phoneGangState(): GangState = when {
+        !teamSnapshotLoaded -> GangState.NotLoaded
+        teamSnapshot == null -> GangState.NoGang
+        else -> GangState.Loaded(teamSnapshot!!)
+    }
+
     private fun phoneHudStatus(): String {
         if (desiredWatchCenter == null) return "PHONE // WAITING FOR GPS"
         val now = android.os.SystemClock.elapsedRealtime()
@@ -2984,6 +2991,8 @@ class MainActivity : ComponentActivity() {
         gpsRetryHandler.post(gpsRetryTick)
         autoRefreshHandler.postDelayed(autoRefreshTick, 10000L)
         cellHandler.post(geoPump)
+        // Phone GANG screen: show the saved snapshot now, not after the first 15 s refresh.
+        cellHandler.post { apiKey.trim().takeIf { it.isNotBlank() }?.let { loadCachedTeam(it) } }
         cellHandler.postDelayed(teamBackgroundRefresh, 15_000L)
         reconnectHandler.postDelayed(reconnectTick, 2_000L)
         setContent {
@@ -3093,6 +3102,11 @@ class MainActivity : ComponentActivity() {
                             Spacer(Modifier.height(8.dp))
                             Text(phoneHudStatus(), color = HudText,
                                 fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                        }
+
+                        HudPanel("", "", HudCyan) {
+                            @Suppress("UNUSED_VARIABLE") val tick = mirrorTick
+                            PhoneGangPanel(phoneGangState())
                         }
 
                         // State lives in the header; green while a session runs.
