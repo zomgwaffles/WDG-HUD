@@ -3050,7 +3050,6 @@ class MainActivity : ComponentActivity() {
                     labelLarge = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace)
                 )
             ) {
-                var showDiagnostics by rememberSaveable { mutableStateOf(false) }
                 Column(
                     modifier = Modifier.fillMaxSize()
                         .background(HudBackground)
@@ -3065,6 +3064,29 @@ class MainActivity : ComponentActivity() {
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        // Operator profile: the WDGWars card on its own, no panel, title or border.
+                        if (websiteLoginVerified && profileCardUrl.isNotEmpty()) {
+                                key(profileCardUrl) {
+                                    AndroidView(
+                                        factory = { context ->
+                                            WebView(context).apply {
+                                                settings.userAgentString = PortalHttpPolicy.webUserAgent(settings.userAgentString)
+                                                settings.javaScriptEnabled = false
+                                                settings.domStorageEnabled = false
+                                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                                loadDataWithBaseURL(
+                                                    "https://wdgwars.pl/",
+                                                    """<html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0;background:transparent"><img src="$profileCardUrl" style="width:100%;height:auto;display:block" alt="WDGWars profile card"></body></html>""",
+                                                    "text/html", "UTF-8", null
+                                                )
+                                            }
+                                        },
+                                        // The card image is about 2.4:1; size the view to it so no empty band shows below.
+                                        modifier = Modifier.fillMaxWidth().aspectRatio(PROFILE_CARD_ASPECT)
+                                    )
+                                }
+                        }
+
                         HudPanel("", "", HudCyan) {
                             @Suppress("UNUSED_VARIABLE") val tick = mirrorTick
                             PhoneHudPanel(phoneHudTiles(), phoneHudHeading)
@@ -3110,32 +3132,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        HudPanel("SECTOR MATRIX / 3×3", "03") {
-                            HudReadout("REFRESH POLICY", "5 MIN / GPS SECTOR CHANGE", HudCyan)
-                            Spacer(Modifier.height(8.dp))
-                            HudReadout("AUTO REFRESH", autoRefreshStatus)
-                            HudReadout("API STATUS", apiStatus)
-                            Spacer(Modifier.height(9.dp))
-                            HudReadout("WATCH TRANSFER", cellTransferStatus, HudGreen)
-                            if (apiResults.isNotBlank()) {
-                                Spacer(Modifier.height(13.dp))
-                                HudSecondaryAction(if (showDiagnostics) "HIDE SECTOR DETAILS" else "SHOW SECTOR DETAILS") {
-                                    showDiagnostics = !showDiagnostics
-                                }
-                                if (showDiagnostics) {
-                                    Spacer(Modifier.height(10.dp))
-                                    Text(
-                                        apiResults,
-                                        color = HudMuted,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp,
-                                        lineHeight = 16.sp
-                                    )
-                                }
-                            }
-                        }
-
-                        HudPanel("GPS TELEMETRY", "04", HudBlue) {
+                        HudPanel("GPS TELEMETRY", "03", HudBlue) {
                             Text(
                                 gpsText,
                                 color = HudText,
@@ -3145,7 +3142,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        HudPanel("WDGWARS ACCESS", "05") {
+                        HudPanel("WDGWARS ACCESS", "04") {
                             Text(
                                 "AUTHENTICATED API UPLINK",
                                 color = HudMuted,
@@ -3247,31 +3244,6 @@ class MainActivity : ComponentActivity() {
                                 HudSecondaryAction("REMOVE PROFILE CARD") { clearProfileCard() }
                             }
                         }
-
-                        // Operator profile: the WDGWars card on its own, no panel, title or border.
-                        if (websiteLoginVerified && profileCardUrl.isNotEmpty()) {
-                                key(profileCardUrl) {
-                                    AndroidView(
-                                        factory = { context ->
-                                            WebView(context).apply {
-                                                settings.userAgentString = PortalHttpPolicy.webUserAgent(settings.userAgentString)
-                                                settings.javaScriptEnabled = false
-                                                settings.domStorageEnabled = false
-                                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                                loadDataWithBaseURL(
-                                                    "https://wdgwars.pl/",
-                                                    """<html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0;background:transparent"><img src="$profileCardUrl" style="width:100%;height:auto;display:block" alt="WDGWars profile card"></body></html>""",
-                                                    "text/html", "UTF-8", null
-                                                )
-                                            }
-                                        },
-                                        // The card image is about 2.4:1; size the view to it so no empty band shows below.
-                                        modifier = Modifier.fillMaxWidth().aspectRatio(PROFILE_CARD_ASPECT)
-                                    )
-                                }
-                        }
-
-
 
                         Text(
                             "WDG // HUD   /   ANDROID CONTROL TERMINAL",
