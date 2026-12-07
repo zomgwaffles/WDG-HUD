@@ -3102,11 +3102,11 @@ class MainActivity : ComponentActivity() {
                                     Box(Modifier.matchParentSize().clickable { showGang = true })
                                 }
                             }
-                        } else {
+                        } else if (hasCard) {
+                            // Gang info only behind a profile card; no card, no gang shown.
                             HudPanel("", "", HudCyan) {
                                 @Suppress("UNUSED_VARIABLE") val tick = mirrorTick
-                                PhoneGangPanel(phoneGangState(),
-                                    onBack = if (hasCard) ({ showGang = false }) else null)
+                                PhoneGangPanel(phoneGangState(), onBack = { showGang = false })
                             }
                         }
 
