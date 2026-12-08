@@ -39,7 +39,13 @@ constexpr int kCardButtonW = 148;
 // Settings page: three choice buttons per row.
 constexpr int kChoiceX[3] = {10, 113, 216};
 constexpr int kChoiceW = 94, kChoiceH = 40;
-constexpr int kBrightnessRowY = 76, kStaleRowY = 160;
+constexpr int kBrightnessRowY = 66, kStaleRowY = 140;
+// Settings page: full-width CALIBRATE TOUCH button along the bottom.
+constexpr int kCalibrateY = 196, kCalibrateH = 38;
+
+// Drawn by CydDisplay.cpp for CydTouch.cpp's calibration: one crosshair at
+// (x, y), step of total.
+void drawTouchCalibrationTarget(int x, int y, int step, int total);
 
 inline bool inside(int x, int y, int left, int top, int w, int h) {
   return x >= left && x < left + w && y >= top && y < top + h;

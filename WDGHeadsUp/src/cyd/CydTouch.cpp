@@ -1,9 +1,16 @@
 // CYD implementation of Touch.h: XPT2046 resistive touch on its own SPI bus.
 //
-// Taps only, acted on at release. Resistive panels make swipes unreliable, so
-// every screen change on the CYD is a visible button or a tile tap
-// (see CydLayout.h for where each one is).
+// Taps only. Resistive panels make swipes unreliable, so every screen change
+// on the CYD is a visible button or a tile tap (see CydLayout.h).
+//
+// A tap acts as soon as the press is steady (three agreeing samples, ~60 ms),
+// not on release: lifting a finger off a resistive panel is slow and noisy.
+// The next tap needs a clean release first, so one press is one action.
+//
+// Touch is calibrated per board: four crosshair taps, saved in NVS. It runs
+// on the first boot without a saved calibration, and from Settings.
 #include <Arduino.h>
+#include <Preferences.h>
 #include <SPI.h>
 #include "Touch.h"
 #include "Display.h"
@@ -24,31 +31,127 @@ uint16_t xptRead(uint8_t command) {
   return static_cast<uint16_t>(((hi << 8) | lo) >> 3) & 0x0FFF;
 }
 
-// Raw XPT2046 range on the 2-USB CYD in landscape (rotation 1). If taps land
-// off target, the serial log's "TOUCH raw=" lines give the values to adjust.
-constexpr int kRawXMin = 200, kRawXMax = 3700;
-constexpr int kRawYMin = 240, kRawYMax = 3800;
-
-uint32_t lastTouchActivityMs = 0;
-
-bool readPoint(int& x, int& y, int& rawX, int& rawY) {
-  // The IRQ line goes low while the panel is pressed; skip SPI otherwise.
-  if (digitalRead(kTouchIrq) == HIGH) return false;
+// Raw (ADC) position of a firm press, averaged; false when not pressed.
+bool readRaw(int& rawX, int& rawY) {
+  if (digitalRead(kTouchIrq) == HIGH) return false;  // IRQ is low while pressed
   touchSpi.beginTransaction(kTouchSpi);
   digitalWrite(kTouchCs, LOW);
   const int z = 4095 + xptRead(0xB1) - xptRead(0xC1);
-  xptRead(0xD1);  // first X sample after a mux change is noisy; discard
+  xptRead(0xD1);  // first sample after a mux change is noisy; discard
   int sumX = 0, sumY = 0;
-  for (int i = 0; i < 3; ++i) { sumX += xptRead(0xD1); sumY += xptRead(0x91); }
+  for (int i = 0; i < 4; ++i) { sumX += xptRead(0xD1); sumY += xptRead(0x91); }
   xptRead(0xD0);
   digitalWrite(kTouchCs, HIGH);
   touchSpi.endTransaction();
-  if (z < 200) return false;  // too light: noise, not a finger
-  rawX = sumX / 3; rawY = sumY / 3;
-  x = constrain(map(rawX, kRawXMin, kRawXMax, 0, kWidth - 1), 0, kWidth - 1);
-  y = constrain(map(rawY, kRawYMin, kRawYMax, 0, kHeight - 1), 0, kHeight - 1);
+  if (z < 150) return false;  // too light: noise, not a finger
+  rawX = sumX / 4;
+  rawY = sumY / 4;
   return true;
 }
+
+// ---------------------------------------------------------------- calibration
+// Screen position of the four calibration crosshairs (inset from the edges).
+constexpr int kCalInset = 24;
+constexpr int kCalLeft = kCalInset, kCalRight = kWidth - 1 - kCalInset;
+constexpr int kCalTop = kCalInset, kCalBottom = kHeight - 1 - kCalInset;
+
+struct TouchCalibration {
+  uint32_t magic = 0x43414C31UL;  // 'CAL1'
+  int16_t left = 200, right = 3700;  // raw value at kCalLeft / kCalRight
+  int16_t top = 240, bottom = 3800;  // raw value at kCalTop / kCalBottom
+  uint8_t swapAxes = 0;              // 1: raw Y follows screen X
+  uint8_t reserved[3] = {};
+};
+TouchCalibration calibration;  // defaults: generic CYD values until calibrated
+bool calibrationSaved = false;
+
+void loadCalibration() {
+  Preferences prefs;
+  if (!prefs.begin("wdghud", true)) return;
+  TouchCalibration stored;
+  const bool ok = prefs.getBytesLength("touchCal") == sizeof(stored) &&
+                  prefs.getBytes("touchCal", &stored, sizeof(stored)) == sizeof(stored);
+  prefs.end();
+  if (!ok || stored.magic != TouchCalibration{}.magic ||
+      abs(stored.right - stored.left) < 800 || abs(stored.bottom - stored.top) < 800) return;
+  calibration = stored;
+  calibrationSaved = true;
+}
+
+void saveCalibration() {
+  Preferences prefs;
+  if (!prefs.begin("wdghud", false)) return;
+  calibrationSaved = prefs.putBytes("touchCal", &calibration, sizeof(calibration)) ==
+                     sizeof(calibration);
+  prefs.end();
+}
+
+void toScreen(int rawX, int rawY, int& x, int& y) {
+  const int a = calibration.swapAxes ? rawY : rawX;
+  const int b = calibration.swapAxes ? rawX : rawY;
+  x = constrain(map(a, calibration.left, calibration.right, kCalLeft, kCalRight), 0, kWidth - 1);
+  y = constrain(map(b, calibration.top, calibration.bottom, kCalTop, kCalBottom), 0, kHeight - 1);
+}
+
+// Waits for one steady press and its release; false after 30 s with none.
+bool captureCalibrationPoint(int& rawX, int& rawY) {
+  const uint32_t started = millis();
+  // A finger still down from the previous point must lift first.
+  while (readRaw(rawX, rawY)) { if (millis() - started > 30000UL) return false; delay(20); }
+  delay(150);
+  long sumX = 0, sumY = 0;
+  int samples = 0;
+  while (samples < 12) {
+    if (millis() - started > 30000UL) return false;
+    int rx, ry;
+    if (readRaw(rx, ry)) { sumX += rx; sumY += ry; ++samples; }
+    else if (samples) { samples = 0; sumX = sumY = 0; }  // lifted too early: retry
+    delay(15);
+  }
+  rawX = static_cast<int>(sumX / samples);
+  rawY = static_cast<int>(sumY / samples);
+  return true;
+}
+
+bool runCalibration() {
+  const int targetX[4] = {kCalLeft, kCalRight, kCalLeft, kCalRight};
+  const int targetY[4] = {kCalTop, kCalTop, kCalBottom, kCalBottom};
+  int rawX[4], rawY[4];
+  for (int i = 0; i < 4; ++i) {
+    drawTouchCalibrationTarget(targetX[i], targetY[i], i + 1, 4);
+    if (!captureCalibrationPoint(rawX[i], rawY[i])) {
+      Serial.println("TOUCH calibration timed out; previous calibration kept");
+      return false;
+    }
+    Serial.printf("TOUCH cal point %d raw=%d,%d\n", i + 1, rawX[i], rawY[i]);
+  }
+  // Which raw axis changes when moving right along the top row?
+  const bool swap = abs(rawY[1] - rawY[0]) > abs(rawX[1] - rawX[0]);
+  auto a = [&](int i) { return swap ? rawY[i] : rawX[i]; };
+  auto b = [&](int i) { return swap ? rawX[i] : rawY[i]; };
+  TouchCalibration next;
+  next.swapAxes = swap ? 1 : 0;
+  next.left = static_cast<int16_t>((a(0) + a(2)) / 2);
+  next.right = static_cast<int16_t>((a(1) + a(3)) / 2);
+  next.top = static_cast<int16_t>((b(0) + b(1)) / 2);
+  next.bottom = static_cast<int16_t>((b(2) + b(3)) / 2);
+  if (abs(next.right - next.left) < 800 || abs(next.bottom - next.top) < 800) {
+    Serial.println("TOUCH calibration rejected (taps too close together)");
+    return false;
+  }
+  calibration = next;
+  saveCalibration();
+  int rx, ry;
+  while (readRaw(rx, ry)) delay(20);  // the last crosshair's press is not a tap
+  Serial.printf("TOUCH calibrated swap=%d x=%d..%d y=%d..%d saved=%d\n", next.swapAxes,
+                next.left, next.right, next.top, next.bottom, calibrationSaved ? 1 : 0);
+  return true;
+}
+
+bool calibrationRequested = false;
+
+// ---------------------------------------------------------------- taps
+uint32_t lastTouchActivityMs = 0;
 
 void backToGrid(Navigation& nav) {
   nav.screen = nav.screen == SCREEN_DETAIL && nav.detailFrom5x5 ? SCREEN_5X5 : SCREEN_3X3;
@@ -56,31 +159,30 @@ void backToGrid(Navigation& nav) {
   nav.detailPage = 0;
 }
 
-bool backTapped(int x, int y) { return inside(x, y, kBackX - 6, 0, kWidth - kBackX + 6, kBackH + 8); }
+bool backTapped(int x, int y) { return inside(x, y, kBackX - 10, 0, kWidth - kBackX + 10, kBackH + 12); }
 
 // Returns true when the screen should be redrawn.
 bool handleTap(Navigation& nav, int x, int y) {
   switch (nav.screen) {
     case SCREEN_3X3:
     case SCREEN_5X5: {
-      if (x >= kSideX - 2) {
-        for (int i = 0; i < 3; ++i) {
-          if (!inside(x, y, kSideX, kSideButtonY[i] - 2, kSideW, kSideButtonH + 4)) continue;
-          if (i == 0) nav.screen = nav.screen == SCREEN_3X3 ? SCREEN_5X5 : SCREEN_3X3;
-          else if (i == 1) nav.screen = SCREEN_CARD;
-          else nav.screen = SCREEN_SETTINGS;
-          return true;
-        }
-        return false;
+      if (x >= kSideX - 4) {
+        // The three side buttons split the lower strip with no dead gaps.
+        if (y < kSideButtonY[0] - 6) return false;
+        const int i = y < kSideButtonY[1] - 2 ? 0 : y < kSideButtonY[2] - 2 ? 1 : 2;
+        if (i == 0) nav.screen = nav.screen == SCREEN_3X3 ? SCREEN_5X5 : SCREEN_3X3;
+        else if (i == 1) nav.screen = SCREEN_CARD;
+        else nav.screen = SCREEN_SETTINGS;
+        return true;
       }
       if (nav.screen == SCREEN_3X3) {
-        const int col = (x - kGrid3Origin) / kGrid3Pitch, row = (y - kGrid3Origin) / kGrid3Pitch;
-        if (col < 0 || col > 2 || row < 0 || row > 2) return false;
+        const int col = min(2, max(0, (x - kGrid3Origin) / kGrid3Pitch));
+        const int row = min(2, max(0, (y - kGrid3Origin) / kGrid3Pitch));
         nav.selectedSector = sectorIndexForGridPosition(row * 3 + col);
         nav.detailFrom5x5 = false;
       } else {
-        const int col = (x - kGrid5Origin) / kGrid5Pitch, row = (y - kGrid5Origin) / kGrid5Pitch;
-        if (col < 0 || col > 4 || row < 0 || row > 4) return false;
+        const int col = min(4, max(0, (x - kGrid5Origin) / kGrid5Pitch));
+        const int row = min(4, max(0, (y - kGrid5Origin) / kGrid5Pitch));
         nav.selectedSector5x5 = row * 5 + col;
         nav.detailFrom5x5 = true;
       }
@@ -93,31 +195,27 @@ bool handleTap(Navigation& nav, int x, int y) {
       return true;
     case SCREEN_CARD:
       if (backTapped(x, y)) { backToGrid(nav); return true; }
-      if (inside(x, y, kCardButtonX[0], kCardButtonY - 4, kCardButtonW, kCardButtonH + 8)) {
-        nav.screen = SCREEN_TEAM; return true;
-      }
-      if (inside(x, y, kCardButtonX[1], kCardButtonY - 4, kCardButtonW, kCardButtonH + 8)) {
-        nav.screen = SCREEN_SETTINGS; return true;
+      if (y >= kCardButtonY - 10) {
+        nav.screen = x < kWidth / 2 ? SCREEN_TEAM : SCREEN_SETTINGS;
+        return true;
       }
       return false;
     case SCREEN_TEAM:
       if (backTapped(x, y)) { nav.screen = SCREEN_CARD; return true; }
       return false;
     case SCREEN_SETTINGS:
-    case SCREEN_VISUALIZER_SETTINGS:
+    case SCREEN_VISUALIZER_SETTINGS: {
       if (backTapped(x, y)) { backToGrid(nav); return true; }
-      for (int i = 0; i < 3; ++i) {
-        if (inside(x, y, kChoiceX[i], kBrightnessRowY - 4, kChoiceW, kChoiceH + 8)) {
-          setSettingsBrightnessLevel(static_cast<uint8_t>(i));
-          return false;  // only the buttons repaint
-        }
-        if (inside(x, y, kChoiceX[i], kStaleRowY - 4, kChoiceW, kChoiceH + 8)) {
-          static const uint16_t minutes[3] = {30, 60, 240};
-          selectStaleIntervalMinutes(minutes[i]);
-          return false;
-        }
+      if (y >= kCalibrateY - 6) { calibrationRequested = true; return false; }
+      const int i = x < kChoiceX[1] - 4 ? 0 : x < kChoiceX[2] - 4 ? 1 : 2;
+      if (y >= kBrightnessRowY - 8 && y < kBrightnessRowY + kChoiceH + 8) {
+        setSettingsBrightnessLevel(static_cast<uint8_t>(i));
+      } else if (y >= kStaleRowY - 8 && y < kStaleRowY + kChoiceH + 6) {
+        static const uint16_t minutes[3] = {30, 60, 240};
+        selectStaleIntervalMinutes(minutes[i]);
       }
-      return false;
+      return false;  // only the changed buttons repaint
+    }
   }
   return false;
 }
@@ -128,7 +226,11 @@ void initializeTouch() {
   digitalWrite(kTouchCs, HIGH);
   pinMode(kTouchIrq, INPUT);
   touchSpi.begin(kTouchSck, kTouchMiso, kTouchMosi, kTouchCs);
-  Serial.println("CYD XPT2046 touch ready");
+  loadCalibration();
+  Serial.printf("CYD XPT2046 touch ready (calibration %s)\n",
+                calibrationSaved ? "saved" : "default");
+  // First boot on this board: calibrate before the HUD is drawn.
+  if (!calibrationSaved) runCalibration();
 }
 
 uint32_t touchLastActivityMs() { return lastTouchActivityMs; }
@@ -139,35 +241,50 @@ bool touchFingerDown() {
   const uint32_t now = millis();
   if (now - lastReadAt < 50) return lastDown;
   lastReadAt = now;
-  int x, y, rx, ry;
-  lastDown = readPoint(x, y, rx, ry);
+  int rx, ry;
+  lastDown = readRaw(rx, ry);
   return lastDown;
 }
 
 void pollTouch(Navigation& navigation) {
-  static bool down = false;
-  static int startX = 0, startY = 0, startRawX = 0, startRawY = 0;
-  static uint32_t downAt = 0, lastActionAt = 0, lastPollAt = 0;
+  static int steady = 0, releasedPolls = 3;
+  static bool acted = false;
+  static int lastRawX = 0, lastRawY = 0;
+  static long sumX = 0, sumY = 0;
+  static uint32_t lastPollAt = 0;
   const uint32_t now = millis();
-  if (now - lastPollAt < 30) return;
+  if (now - lastPollAt < 20) return;
   lastPollAt = now;
-  int x, y, rawX, rawY;
-  if (readPoint(x, y, rawX, rawY)) {
-    lastTouchActivityMs = now;
-    if (!down) {
-      down = true; startX = x; startY = y; startRawX = rawX; startRawY = rawY; downAt = now;
-    }
+
+  int rawX, rawY;
+  if (!readRaw(rawX, rawY)) {
+    // Three empty polls (60 ms) count as a real release.
+    if (++releasedPolls >= 3) { acted = false; steady = 0; sumX = sumY = 0; }
     return;
   }
-  if (!down) return;
-  down = false;
-  if (now - lastActionAt < 300 || now - downAt > 1500) return;
-  Serial.printf("TOUCH raw=%d,%d -> %d,%d screen=%d\n", startRawX, startRawY, startX, startY,
+  lastTouchActivityMs = now;
+  releasedPolls = 0;
+  if (acted) return;  // still the same press
+
+  // Steady: within ~3 px of the previous sample. A finger still settling on
+  // the panel restarts the count.
+  if (steady && (abs(rawX - lastRawX) > 60 || abs(rawY - lastRawY) > 60)) {
+    steady = 0; sumX = sumY = 0;
+  }
+  lastRawX = rawX; lastRawY = rawY;
+  sumX += rawX; sumY += rawY;
+  if (++steady < 3) return;
+
+  acted = true;
+  const int avgX = static_cast<int>(sumX / steady), avgY = static_cast<int>(sumY / steady);
+  int x, y;
+  toScreen(avgX, avgY, x, y);
+  Serial.printf("TOUCH raw=%d,%d -> %d,%d screen=%d\n", avgX, avgY, x, y,
                 static_cast<int>(navigation.screen));
-  if (handleTap(navigation, startX, startY)) {
-    lastActionAt = now;
+  if (handleTap(navigation, x, y)) showScreen(navigation);
+  if (calibrationRequested) {
+    calibrationRequested = false;
+    runCalibration();
     showScreen(navigation);
-  } else {
-    lastActionAt = now;
   }
 }

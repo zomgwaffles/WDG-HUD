@@ -689,10 +689,12 @@ void drawStaleChoices() {
 }
 void drawSettingsScreen() {
   drawPageHeader("SETTINGS");
-  textAt(10, 56, "BRIGHTNESS", 2, MAGENTA);
+  textAt(10, kBrightnessRowY - 20, "BRIGHTNESS", 2, MAGENTA);
   drawBrightnessChoices();
-  textAt(10, 140, "SECTOR SYNC", 2, MAGENTA);
+  textAt(10, kStaleRowY - 20, "SECTOR SYNC", 2, MAGENTA);
   drawStaleChoices();
+  drawButton(kChoiceX[0], kCalibrateY, kChoiceX[2] + kChoiceW - kChoiceX[0], kCalibrateH,
+             "CALIBRATE TOUCH");
 }
 
 void tickProfileTimeout() {
@@ -936,6 +938,18 @@ void tickLiveHeading() {
   if (octant == displayedHeading) return;
   displayedHeading = octant;
   if (onGrid()) drawHeadingArrow();
+}
+
+void cyd::drawTouchCalibrationTarget(int x, int y, int step, int total) {
+  gfx->fillScreen(BG);
+  textCentered(kWidth / 2, 80, "TOUCH CALIBRATION", 2, CYAN_AP);
+  char line[32];
+  snprintf(line, sizeof(line), "PRESS AND HOLD THE + (%d/%d)", step, total);
+  textCentered(kWidth / 2, 110, line, 1, WHITE);
+  textCentered(kWidth / 2, 126, "a stylus or fingernail is most accurate", 1, GREY);
+  gfx->drawFastHLine(x - 12, y, 25, YELLOW_AP);
+  gfx->drawFastVLine(x, y - 12, 25, YELLOW_AP);
+  gfx->drawCircle(x, y, 6, YELLOW_AP);
 }
 
 int sectorIndexForGridPosition(int slot) { return slot >= 0 && slot < 9 ? slot : 4; }
