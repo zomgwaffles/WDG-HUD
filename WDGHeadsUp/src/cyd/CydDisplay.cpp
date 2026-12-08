@@ -290,7 +290,7 @@ void drawViewportTile(int index) {
   tileFrame(x, y, kGrid3Tile, GREY);
   char count[20];
   snprintf(count, sizeof(count), "%ld", static_cast<long>(tile.total));
-  textCentered(x + kGrid3Tile / 2, y + 22, count, fitSize(count, kGrid3Tile - 8, 2), WHITE);
+  textCentered(x + kGrid3Tile / 2, y + 22, count, 2, WHITE);  // same size as every 3x3 total
   textCentered(x + kGrid3Tile / 2, y + 52, "CACHED", 1, CYAN_AP);
 }
 
@@ -307,11 +307,11 @@ void draw3x3Tile(int index) {
     if (liveTierCounts[index][tier] > 0) hardest = tier;
   if (hardest) gfx->fillRect(x + kGrid3Tile - 8, y + 3, 5, 5, tierColor(hardest));
 
-  // One size per line type so tiles read evenly: totals large (up to five
-  // digits fit), tier lines small.
+  // One size per line type on every tile, whatever the digit count: totals
+  // large (six digits still fit in 72 px), tier lines small.
   char total[20];
   snprintf(total, sizeof(total), "%d", s.total);
-  textCentered(x + kGrid3Tile / 2, y + 9, total, strlen(total) <= 5 ? 2 : 1, WHITE);
+  textCentered(x + kGrid3Tile / 2, y + 9, total, 2, WHITE);
 
   for (int slot = 0; slot < 3; ++slot) {
     const int tier = liveLevelNumbers[index][slot];
