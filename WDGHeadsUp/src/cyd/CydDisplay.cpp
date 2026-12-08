@@ -1,7 +1,8 @@
 // CYD (ESP32-2432S028R, 2-USB revision) implementation of Display.h.
+// Panel: ILI9341 by default; the cyd-st7789 build selects ST7789.
 //
 // The watch's Display.cpp is drawn for a 410x502 portrait AMOLED. This file
-// shows the same data on a 320x240 landscape ST7789: the sector grid on the
+// shows the same data on a 320x240 landscape panel: the sector grid on the
 // left, a status/button column on the right, and full-screen pages for Sector
 // Intel, Operator, Gang and Settings. The data itself (BLE packets, the 25-
 // sector cache, account-scoped storage) is the shared watch code, unchanged.
@@ -717,7 +718,11 @@ void initializeDisplay() {
   loadSettings();
   applyBrightness();
   loadGangSummary();
+  #ifdef CYD_PANEL_ILI9341
+  Serial.println("CYD display ready (ILI9341 320x240 landscape)");
+#else
   Serial.println("CYD display ready (ST7789 320x240 landscape)");
+#endif
 }
 
 void setDisplayAsleep(bool asleep) {
