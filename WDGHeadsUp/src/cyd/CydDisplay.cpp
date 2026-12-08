@@ -1,0 +1,974 @@
+// CYD (ESP32-2432S028R, 2-USB revision) implementation of Display.h.
+//
+// The watch's Display.cpp is drawn for a 410x502 portrait AMOLED. This file
+// shows the same data on a 320x240 landscape ST7789: the sector grid on the
+// left, a status/button column on the right, and full-screen pages for Sector
+// Intel, Operator, Gang and Settings. The data itself (BLE packets, the 25-
+// sector cache, account-scoped storage) is the shared watch code, unchanged.
+//
+// Kept identical to the watch on purpose: NVS keys ("wdghud" namespace), the
+// gang-summary record format, and when the phone is asked for a fresh profile
+// or gang. Differences: no RTC (the clock runs from the phone's TIME packet),
+// no battery gauge, no microphone visualizer, and buttons instead of swipes,
+// since a resistive panel is poor at swipes.
+#include <Arduino.h>
+#include <Preferences.h>
+#include <stddef.h>
+#include <math.h>
+#include "Arduino_GFX_Library.h"
+#include "Display.h"
+#include "SectorModel.h"
+#include "BleTransport.h"
+#include "LastGoodStore.h"
+#include "AccountScopedStore.h"
+#include "GeoSectorCache.h"
+#include "IdleAudio.h"
+#include "GangNameLayout.h"
+#include "CydLayout.h"
+
+extern int getScanProgress();
+extern bool live3x3Data;
+extern int liveLevelNumbers[9][3];
+extern int liveLevelCounts[9][3];
+extern int liveRawLevels[9][256];
+void requestOperatorProfile();  // BleTransport.cpp
+
+using namespace cyd;
+
+namespace {
+constexpr uint16_t BG = 0x0000, PANEL = 0x1082, WHITE = 0xFFFF;
+constexpr uint16_t GREY = 0x8410, RED_AP = 0xF800, ORANGE_AP = 0xFD20;
+constexpr uint16_t YELLOW_AP = 0xFFE0, CYAN_AP = 0x07FF, GREEN_OK = 0x07E0;
+constexpr uint16_t MAGENTA = 0xFA5F;
+
+// Same ten AP hardness tier colors as the watch.
+uint16_t tierColor(int tier) {
+  switch (tier) {
+    case 1: return 0x7CD6;
+    case 2: return 0x06FE;
+    case 3: return 0x2F4E;
+    case 4: return 0xFF05;
+    case 5: return 0xFC85;
+    case 6: return 0xF9E8;
+    case 7: return 0xFA36;
+    case 8: return 0xB35F;
+    case 9: return 0x7ABF;
+    case 10: return WHITE;
+    default: return GREY;
+  }
+}
+
+Arduino_DataBus* bus = new Arduino_ESP32SPI(kLcdDc, kLcdCs, kLcdSck, kLcdMosi,
+                                            kLcdMiso, HSPI);
+#ifdef CYD_PANEL_ILI9341
+Arduino_GFX* gfx = new Arduino_ILI9341(bus, GFX_NOT_DEFINED, 1 /* landscape */,
+#ifdef CYD_PANEL_IPS
+                                       true
+#else
+                                       false
+#endif
+                                       );
+#else
+Arduino_GFX* gfx = new Arduino_ST7789(bus, GFX_NOT_DEFINED, 1 /* landscape */,
+#ifdef CYD_PANEL_IPS
+                                      true,
+#else
+                                      false,
+#endif
+                                      240, 320);
+#endif
+
+const Navigation* activeNavigation = nullptr;
+
+// ---------------------------------------------------------------- account data
+struct OperatorProfileData {
+  char username[21] = {};
+  char gang[97] = {};
+  uint32_t wifi = 0, ble = 0, total = 0, badges = 0;
+  bool valid = false, refreshing = false, failed = false;
+  uint32_t requestedAtMs = 0;
+};
+OperatorProfileData operatorProfile;
+char activityRank[16] = "--";
+int activityDays30 = -1;
+
+struct TeamScreenData {
+  char name[97] = {};
+  int32_t rank = -1, wifi = -1, ble = -1, total = -1, credits = -1;
+  uint32_t memberCount = 0;
+  uint16_t teamColor = CYAN_AP;
+  bool valid = false, noTeam = false, refreshing = false, failed = false;
+} teamScreen;
+
+// Byte-for-byte the watch's saved gang record (see Display.cpp, G5A46).
+struct SavedGangSummary {
+  uint32_t magic = 0x57444746UL;  // WDGF
+  uint16_t version = 1;
+  uint16_t bytes = sizeof(SavedGangSummary);
+  char name[97] = {};
+  int32_t rank = -1, wifi = -1, ble = -1, total = -1, credits = -1;
+  uint32_t members = 0;
+  uint16_t color = CYAN_AP;
+  uint8_t state = 0;  // 1 = known gang, 2 = confirmed no gang
+  uint8_t reserved = 0;
+  uint32_t checksum = 0;
+};
+SavedGangSummary lastSavedGang;
+bool haveSavedGang = false;
+
+uint32_t gangChecksum(const SavedGangSummary& v) {
+  const auto* bytes = reinterpret_cast<const uint8_t*>(&v);
+  uint32_t hash = 2166136261UL;
+  for (size_t i = 0; i < offsetof(SavedGangSummary, checksum); ++i)
+    hash = (hash ^ bytes[i]) * 16777619UL;
+  return hash;
+}
+void saveGangSummary(bool isNoGang = false) {
+  SavedGangSummary current{};
+  current.state = isNoGang ? 2 : 1;
+  if (!isNoGang) {
+    if (!teamScreen.valid || !teamScreen.name[0]) return;
+    snprintf(current.name, sizeof(current.name), "%s", teamScreen.name);
+    current.rank = teamScreen.rank; current.wifi = teamScreen.wifi;
+    current.ble = teamScreen.ble; current.total = teamScreen.total;
+    current.credits = teamScreen.credits; current.members = teamScreen.memberCount;
+    current.color = teamScreen.teamColor;
+  }
+  current.checksum = gangChecksum(current);
+  if (haveSavedGang && memcmp(&lastSavedGang, &current, sizeof(current)) == 0) return;
+  bool saved = false;
+  if (wdg::accountScopedStore.enabled()) {
+    saved = wdg::accountScopedStore.saveGang(&current, sizeof(current));
+  } else {
+    Preferences prefs;
+    if (!prefs.begin("wdghud", false)) return;
+    saved = prefs.putBytes("gangSummary", &current, sizeof(current)) == sizeof(current);
+    prefs.end();
+  }
+  if (saved) { lastSavedGang = current; haveSavedGang = true; }
+}
+void loadGangSummary() {
+  SavedGangSummary restored{};
+  bool readOk = false;
+  if (wdg::accountScopedStore.enabled()) {
+    readOk = wdg::accountScopedStore.loadGang(&restored, sizeof(restored));
+  } else {
+    Preferences prefs;
+    if (!prefs.begin("wdghud", true)) return;
+    const bool lengthOk = prefs.getBytesLength("gangSummary") == sizeof(restored);
+    readOk = lengthOk &&
+             prefs.getBytes("gangSummary", &restored, sizeof(restored)) == sizeof(restored);
+    prefs.end();
+  }
+  if (!readOk || restored.magic != 0x57444746UL || restored.version != 1 ||
+      restored.bytes != sizeof(restored) || restored.checksum != gangChecksum(restored) ||
+      (restored.state != 1 && restored.state != 2) ||
+      restored.members > 5000 || restored.rank < -1 || restored.rank > 999999 ||
+      !memchr(restored.name, '\0', sizeof(restored.name)) ||
+      (restored.state == 1 && restored.name[0] == '\0')) return;
+  lastSavedGang = restored; haveSavedGang = true;
+  if (restored.state == 2) { teamScreen.noTeam = true; return; }
+  snprintf(teamScreen.name, sizeof(teamScreen.name), "%s", restored.name);
+  teamScreen.rank = restored.rank; teamScreen.wifi = restored.wifi;
+  teamScreen.ble = restored.ble; teamScreen.total = restored.total;
+  teamScreen.credits = restored.credits; teamScreen.memberCount = restored.members;
+  teamScreen.teamColor = restored.color; teamScreen.valid = true;
+}
+
+void formatCount(uint32_t value, char (&out)[20]) {
+  char digits[12];
+  snprintf(digits, sizeof(digits), "%lu", static_cast<unsigned long>(value));
+  const size_t length = strlen(digits);
+  size_t j = 0;
+  for (size_t i = 0; i < length && j + 1 < sizeof(out); ++i) {
+    if (i && (length - i) % 3 == 0 && j + 1 < sizeof(out)) out[j++] = ' ';
+    out[j++] = digits[i];
+  }
+  out[j] = 0;
+}
+
+// ---------------------------------------------------------------- settings
+// Backlight PWM on GPIO21; same LOW/MED/HIGH steps and NVS keys as the watch.
+constexpr uint8_t kBrightnessSteps[3] = {0x50, 0xA8, 0xFF};
+uint8_t brightnessLevel = 1;
+bool panelAsleep = false;
+constexpr uint16_t kStaleDefaultMinutes = 60;
+uint16_t staleIntervalMinutes = kStaleDefaultMinutes;
+
+void applyBrightness() {
+  ledcWrite(kBacklight, panelAsleep ? 0 : kBrightnessSteps[brightnessLevel]);
+}
+void loadSettings() {
+  Preferences prefs;
+  if (!prefs.begin("wdghud", true)) return;
+  const uint8_t stored = prefs.getUChar("brightnessRaw", kBrightnessSteps[1]);
+  const uint16_t stale = prefs.getUShort("staleMinutes", kStaleDefaultMinutes);
+  prefs.end();
+  unsigned best = 256;
+  for (uint8_t i = 0; i < 3; ++i) {
+    const unsigned d = stored > kBrightnessSteps[i] ? stored - kBrightnessSteps[i]
+                                                     : kBrightnessSteps[i] - stored;
+    if (d < best) { best = d; brightnessLevel = i; }
+  }
+  staleIntervalMinutes = (stale == 30 || stale == 60 || stale == 240) ? stale
+                                                                     : kStaleDefaultMinutes;
+}
+
+// ---------------------------------------------------------------- clock
+// No RTC on the CYD: keep the phone's local time as seconds-of-day at a
+// millis() anchor. Lost on reboot until the phone sends TIME again.
+bool clockValid = false;
+uint32_t clockSecondsOfDay = 0;
+uint32_t clockAnchorMs = 0;
+
+bool readClock(uint8_t& hours, uint8_t& minutes) {
+  if (!clockValid) return false;
+  const uint32_t secs = (clockSecondsOfDay + (millis() - clockAnchorMs) / 1000UL) % 86400UL;
+  hours = static_cast<uint8_t>(secs / 3600UL);
+  minutes = static_cast<uint8_t>((secs / 60UL) % 60UL);
+  return true;
+}
+
+// ---------------------------------------------------------------- drawing helpers
+void textAt(int x, int y, const char* s, uint8_t size, uint16_t color) {
+  gfx->setTextWrap(false);
+  gfx->setTextSize(size);
+  gfx->setTextColor(color);
+  gfx->setCursor(x, y);
+  gfx->print(s);
+}
+int textWidth(const char* s, uint8_t size) { return static_cast<int>(strlen(s)) * 6 * size; }
+void textCentered(int centerX, int y, const char* s, uint8_t size, uint16_t color) {
+  textAt(centerX - textWidth(s, size) / 2, y, s, size, color);
+}
+// Largest built-in font size (max 3) at which s fits in width pixels.
+uint8_t fitSize(const char* s, int width, uint8_t largest = 3) {
+  for (uint8_t size = largest; size > 1; --size)
+    if (textWidth(s, size) <= width) return size;
+  return 1;
+}
+
+void drawButton(int x, int y, int w, int h, const char* label, bool selected = false) {
+  gfx->fillRoundRect(x, y, w, h, 6, CYAN_AP);
+  if (!selected) gfx->fillRoundRect(x + 2, y + 2, w - 4, h - 4, 5, BG);
+  const uint8_t size = fitSize(label, w - 8, 2);
+  textCentered(x + w / 2, y + (h - 8 * size) / 2, label, size, selected ? BG : WHITE);
+}
+
+void drawPageHeader(const char* title) {
+  gfx->fillScreen(BG);
+  textAt(6, 6, title, 2, CYAN_AP);
+  drawButton(kBackX, kBackY, kBackW, kBackH, "BACK");
+  gfx->drawFastHLine(4, 34, kWidth - 8, GREY);
+}
+
+// ---------------------------------------------------------------- grid tiles
+void tileFrame(int x, int y, int size, uint16_t edge) {
+  gfx->fillRect(x, y, size, size, PANEL);
+  gfx->drawRoundRect(x, y, size, size, 4, edge);
+  gfx->drawRoundRect(x + 1, y + 1, size - 2, size - 2, 3, edge);
+}
+void unknownTile(int x, int y, int size) {
+  tileFrame(x, y, size, GREY);
+  const uint8_t q = size > 60 ? 3 : 2;
+  textCentered(x + size / 2, y + size / 2 - 4 * q - (size > 60 ? 6 : 2), "?", q, YELLOW_AP);
+  if (size > 60) textCentered(x + size / 2, y + size - 18, "UNKNOWN", 1, YELLOW_AP);
+}
+
+int tile3X(int slot) { return kGrid3Origin + (slot % 3) * kGrid3Pitch; }
+int tile3Y(int slot) { return kGrid3Origin + (slot / 3) * kGrid3Pitch; }
+int tile5X(int slot) { return kGrid5Origin + (slot % 5) * kGrid5Pitch; }
+int tile5Y(int slot) { return kGrid5Origin + (slot / 5) * kGrid5Pitch; }
+
+void drawViewportTile(int index) {
+  const auto& snapshot = currentViewport();
+  if (!snapshot.valid || index < 0 || index >= 9) return;
+  const auto& tile = snapshot.tiles[index];
+  const int x = tile3X(index), y = tile3Y(index);
+  if (tile.state == wdg::TileState::Unknown) { unknownTile(x, y, kGrid3Tile); return; }
+  tileFrame(x, y, kGrid3Tile, GREY);
+  char count[20];
+  snprintf(count, sizeof(count), "%ld", static_cast<long>(tile.total));
+  textCentered(x + kGrid3Tile / 2, y + 22, count, fitSize(count, kGrid3Tile - 8, 2), WHITE);
+  textCentered(x + kGrid3Tile / 2, y + 52, "CACHED", 1, CYAN_AP);
+}
+
+void draw3x3Tile(int index) {
+  const int x = tile3X(index), y = tile3Y(index);
+  if (!geoCacheTileAvailable(index)) { unknownTile(x, y, kGrid3Tile); return; }
+  const SectorData& s = sectors3x3[index];
+  tileFrame(x, y, kGrid3Tile, s.territoryColor);
+
+  // Hardest tier present: small square in the top-right corner, as on the watch.
+  int hardest = 0;
+  for (int tier = 1; tier <= 10; ++tier)
+    if (liveTierCounts[index][tier] > 0) hardest = tier;
+  if (hardest) gfx->fillRect(x + kGrid3Tile - 11, y + 5, 6, 6, tierColor(hardest));
+
+  char total[20];
+  snprintf(total, sizeof(total), "%d", s.total);
+  textCentered(x + kGrid3Tile / 2, y + 7, total, fitSize(total, kGrid3Tile - 22, 2), WHITE);
+
+  for (int slot = 0; slot < 3; ++slot) {
+    const int tier = liveLevelNumbers[index][slot];
+    if (tier <= 0) continue;
+    char line[24];
+    snprintf(line, sizeof(line), "T%d:%d", tier, liveLevelCounts[index][slot]);
+    textCentered(x + kGrid3Tile / 2, y + 28 + slot * 15, line,
+                 fitSize(line, kGrid3Tile - 6, 2), tierColor(tier));
+  }
+}
+
+void draw5x5Tile(int slot) {
+  const int x = tile5X(slot), y = tile5Y(slot);
+  SectorData data{};
+  int32_t tiers[11] = {};
+  if (!geoCacheRead5x5(slot, &data, nullptr, tiers)) { unknownTile(x, y, kGrid5Tile); return; }
+  tileFrame(x, y, kGrid5Tile, data.territoryColor);
+  int dominant = 0;
+  for (int tier = 1; tier <= 10; ++tier)
+    if (tiers[tier] > 0 && (dominant == 0 || tiers[tier] > tiers[dominant])) dominant = tier;
+  char total[18];
+  snprintf(total, sizeof(total), "%d", data.total);
+  textCentered(x + kGrid5Tile / 2, y + 10, total, fitSize(total, kGrid5Tile - 6, 2), WHITE);
+  if (dominant) {
+    char line[8];
+    snprintf(line, sizeof(line), "T%d", dominant);
+    textCentered(x + kGrid5Tile / 2, y + 28, line, 1, tierColor(dominant));
+  } else {
+    textCentered(x + kGrid5Tile / 2, y + 28, "EMPTY", 1, GREY);
+  }
+  if (slot == 12) gfx->fillRect(x + kGrid5Tile / 2 - 5, y + kGrid5Tile - 5, 10, 2, CYAN_AP);
+}
+
+// Dirty-tile tracking, as on the watch: new cache records repaint only the
+// tiles whose content changed.
+constexpr uint64_t kHashBasis = 14695981039346656037ULL;
+uint64_t mix(uint64_t h, uint32_t v) { return (h ^ v) * 1099511628211ULL; }
+uint64_t signature3x3[9] = {}, signature5x5[25] = {};
+bool signature3x3Ready = false, signature5x5Ready = false;
+bool last3x3Live = false, last5x5Live = false;
+bool last3x3Viewport = false, last5x5Viewport = false;
+
+uint64_t fingerprint3x3(int slot) {
+  uint64_t h = mix(kHashBasis, geoCacheTileAvailable(slot) ? 1U : 0U);
+  if (!geoCacheTileAvailable(slot)) return h;
+  const SectorData& s = sectors3x3[slot];
+  h = mix(h, static_cast<uint32_t>(s.total));
+  h = mix(h, s.territoryColor);
+  for (int tier = 1; tier <= 10; ++tier) h = mix(h, static_cast<uint32_t>(liveTierCounts[slot][tier]));
+  for (int r = 0; r < 3; ++r) {
+    h = mix(h, static_cast<uint32_t>(liveLevelNumbers[slot][r]));
+    h = mix(h, static_cast<uint32_t>(liveLevelCounts[slot][r]));
+  }
+  return h;
+}
+uint64_t fingerprint5x5(int slot) {
+  SectorData sector{};
+  int32_t tiers[11] = {};
+  const bool available = geoCacheRead5x5(slot, &sector, nullptr, tiers);
+  uint64_t h = mix(kHashBasis, available ? 1U : 0U);
+  if (!available) return h;
+  h = mix(h, static_cast<uint32_t>(sector.total));
+  h = mix(h, sector.territoryColor);
+  for (int tier = 1; tier <= 10; ++tier) h = mix(h, static_cast<uint32_t>(tiers[tier]));
+  return h;
+}
+
+// ---------------------------------------------------------------- side panel
+int displayedHeading = 0;  // compass octant, N until the first course while moving
+uint32_t consumedBearingSerial = 0;
+uint32_t lastHeadingCheckMs = 0;
+
+enum class HudStatus : uint8_t { Initializing, Idle, Checking, Fetching, Synchronizing, Complete };
+HudStatus hudStatus = HudStatus::Initializing;
+uint32_t statusStarted = 0;
+char renderedStatus[24] = "\x01";
+int renderedProgress = -2;
+
+bool onGrid() {
+  return activeNavigation && (activeNavigation->screen == SCREEN_3X3 ||
+                              activeNavigation->screen == SCREEN_5X5);
+}
+
+void drawLinkState() {
+  const uint32_t age = gpsFixAgeMs();
+  const uint16_t gpsColor = age == UINT32_MAX ? GREY : age <= 30000UL ? GREEN_OK
+                          : age <= 120000UL ? ORANGE_AP : RED_AP;
+  const uint16_t bleColor = bleIsConnected() ? GREEN_OK : RED_AP;
+  gfx->fillRect(kSideX, 16, kSideW, 12, BG);
+  gfx->fillRect(kSideX + 2, 18, 7, 7, gpsColor);
+  textAt(kSideX + 12, 18, "GPS", 1, gpsColor);
+  gfx->fillRect(kSideX + 40, 18, 7, 7, bleColor);
+  textAt(kSideX + 50, 18, "BLE", 1, bleColor);
+}
+
+void drawSideClock() {
+  gfx->fillRect(kSideX, 52, kSideW, 18, BG);
+  uint8_t h = 0, m = 0;
+  char digits[6];
+  const bool valid = readClock(h, m);
+  if (valid) snprintf(digits, sizeof(digits), "%02u:%02u", h, m);
+  else snprintf(digits, sizeof(digits), "--:--");
+  textCentered(kSideX + kSideW / 2, 54, digits, 2, valid ? CYAN_AP : GREY);
+}
+
+void drawHeadingArrow() {
+  // Course-over-ground in eight octants; the grid itself stays north-up.
+  constexpr int cx = kSideX + kSideW / 2, cy = 88, r = 11;
+  gfx->fillRect(cx - 14, cy - 14, 29, 29, BG);
+  const float angle = displayedHeading * 0.785398f;  // 45 degrees
+  const float sx = sinf(angle), sy = -cosf(angle);
+  const int tipX = cx + static_cast<int>(lroundf(sx * r));
+  const int tipY = cy + static_cast<int>(lroundf(sy * r));
+  const int baseX = cx - static_cast<int>(lroundf(sx * r * 0.6f));
+  const int baseY = cy - static_cast<int>(lroundf(sy * r * 0.6f));
+  const int wx = static_cast<int>(lroundf(-sy * r * 0.7f));
+  const int wy = static_cast<int>(lroundf(sx * r * 0.7f));
+  gfx->fillTriangle(tipX, tipY, baseX + wx, baseY + wy, baseX - wx, baseY - wy, CYAN_AP);
+}
+
+void drawPaletteGuide() {
+  for (int i = 0; i < 10; ++i) gfx->fillRect(kSideX + 1 + i * 7 + (i > 4 ? 1 : 0), 108, 6, 6, tierColor(i + 1));
+}
+
+// One status line plus a progress bar, under the GPS/BLE line.
+void statusText(char (&out)[24], int& progress) {
+  progress = -1;
+  const uint32_t now = millis();
+  switch (hudStatus) {
+    case HudStatus::Initializing:
+      snprintf(out, sizeof(out), "%s", (now / 500) % 2 ? "" : "STARTING");
+      break;
+    case HudStatus::Checking:
+      snprintf(out, sizeof(out), "CHECKING%s", (now / 400) % 2 ? "." : "");
+      break;
+    case HudStatus::Fetching:
+      snprintf(out, sizeof(out), "%s", (now / 500) % 2 ? "" : "SECTOR SCAN");
+      break;
+    case HudStatus::Synchronizing:
+      snprintf(out, sizeof(out), "%s", (now / 500) % 2 ? "" : "SYNCING");
+      progress = constrain(getScanProgress(), 0, 100);
+      break;
+    case HudStatus::Complete:
+      snprintf(out, sizeof(out), "COMPLETE");
+      break;
+    case HudStatus::Idle:
+      snprintf(out, sizeof(out), "%s", viewportDisplayActive() ? "CACHED"
+                                       : live3x3Data ? "LIVE" : "AWAITING");
+      break;
+  }
+}
+void drawHudStatus(bool force) {
+  if (!onGrid() || panelAsleep) return;
+  char text[24];
+  int progress;
+  statusText(text, progress);
+  if (!force && strcmp(text, renderedStatus) == 0 && progress == renderedProgress) return;
+  if (force || strcmp(text, renderedStatus) != 0) {
+    gfx->fillRect(kSideX, 32, kSideW, 10, BG);
+    const uint16_t color = hudStatus == HudStatus::Complete ? 0x4E4E
+                         : hudStatus == HudStatus::Idle ? GREY : CYAN_AP;
+    textCentered(kSideX + kSideW / 2, 33, text, 1, color);
+  }
+  gfx->fillRect(kSideX + 2, 44, kSideW - 4, 3, BG);
+  if (progress >= 0) {
+    gfx->fillRect(kSideX + 2, 44, kSideW - 4, 3, 0x18C3);
+    gfx->fillRect(kSideX + 2, 44, (kSideW - 4) * progress / 100, 3, CYAN_AP);
+  }
+  snprintf(renderedStatus, sizeof(renderedStatus), "%s", text);
+  renderedProgress = progress;
+}
+
+void drawSidePanel() {
+  gfx->fillRect(kSideX - 2, 0, kWidth - kSideX + 2, kHeight, BG);
+  textCentered(kSideX + kSideW / 2, 3, "WDG//HUD", 1, CYAN_AP);
+  drawLinkState();
+  drawHudStatus(true);
+  drawSideClock();
+  drawHeadingArrow();
+  drawPaletteGuide();
+  const bool on5x5 = activeNavigation && activeNavigation->screen == SCREEN_5X5;
+  drawButton(kSideX, kSideButtonY[0], kSideW, kSideButtonH, on5x5 ? "3x3" : "5x5");
+  drawButton(kSideX, kSideButtonY[1], kSideW, kSideButtonH, "OPER");
+  drawButton(kSideX, kSideButtonY[2], kSideW, kSideButtonH, "SET");
+}
+
+// ---------------------------------------------------------------- screens
+void draw3x3Screen() {
+  gfx->fillRect(0, 0, kSideX - 2, kHeight, BG);
+  for (int slot = 0; slot < 9; ++slot) {
+    if (viewportDisplayActive()) drawViewportTile(slot);
+    else draw3x3Tile(slot);
+    signature3x3[slot] = fingerprint3x3(slot);
+  }
+  signature3x3Ready = true;
+  last3x3Live = live3x3Data;
+  last3x3Viewport = viewportDisplayActive();
+}
+
+void draw5x5Screen() {
+  gfx->fillRect(0, 0, kSideX - 2, kHeight, BG);
+  for (int slot = 0; slot < 25; ++slot) {
+    draw5x5Tile(slot);
+    signature5x5[slot] = fingerprint5x5(slot);
+  }
+  signature5x5Ready = true;
+  last5x5Live = live3x3Data;
+  last5x5Viewport = viewportDisplayActive();
+}
+
+void drawDetailScreen() {
+  drawPageHeader("SECTOR INTEL");
+  const bool from5x5 = activeNavigation && activeNavigation->detailFrom5x5;
+  if (viewportDisplayActive() && !from5x5) {
+    textCentered(kWidth / 2, 100, "TIER DATA NOT LOADED", 2, YELLOW_AP);
+    textCentered(kWidth / 2, 130, "SYNC FOR FULL SECTOR DETAIL", 1, GREY);
+    return;
+  }
+  const int index = activeNavigation ? activeNavigation->selectedSector : 4;
+  static SectorData inspectSector;
+  static int32_t inspectRaw[256];
+  static int32_t inspectTiers[11];
+  if (from5x5) {
+    inspectSector = SectorData{};
+    memset(inspectRaw, 0, sizeof(inspectRaw));
+    memset(inspectTiers, 0, sizeof(inspectTiers));
+    if (!geoCacheRead5x5(activeNavigation->selectedSector5x5, &inspectSector,
+                         inspectRaw, inspectTiers)) {
+      inspectSector.territoryColor = GREY;
+      snprintf(inspectSector.gangName, sizeof(inspectSector.gangName), "UNKNOWN");
+    }
+  }
+  const SectorData& sector = from5x5 ? inspectSector : sectors3x3[index];
+  auto rawLevelAt = [&](int level) -> int32_t {
+    return from5x5 ? inspectRaw[level] : liveRawLevels[index][level];
+  };
+  auto tierCountAt = [&](int tier) -> int32_t {
+    return from5x5 ? inspectTiers[tier] : liveTierCounts[index][tier];
+  };
+
+  // Gang owner in the official gang color; unknown/unclaimed stay grey.
+  const char* gang = sector.gangName[0] ? sector.gangName : "UNKNOWN";
+  const bool knownGang = sector.gangName[0] && strcmp(sector.gangName, "UNKNOWN") != 0 &&
+                         strcmp(sector.gangName, "UNCLAIMED") != 0;
+  const wdg::GangNameLayout layout = wdg::layoutGangName(gang, 25, 51);
+  char line1[97] = {}, line2[97] = {};
+  memcpy(line1, gang, layout.line1Len);
+  if (layout.twoLines()) memcpy(line2, gang + layout.line2Start, layout.line2Len);
+  const uint16_t gangColor = knownGang ? sector.territoryColor : GREY;
+  const int lineH = layout.textSize * 8 + 3;
+  textCentered(kWidth / 2, 40, line1, layout.textSize, gangColor);
+  if (line2[0]) textCentered(kWidth / 2, 40 + lineH, line2, layout.textSize, gangColor);
+
+  char label[40];
+  snprintf(label, sizeof(label), "TOTAL AP: %d", sector.total);
+  textAt(8, 82, label, 2, WHITE);
+  int maxLevel = 0;
+  for (int level = 1; level <= 255; ++level)
+    if (rawLevelAt(level) > 0) maxLevel = level;
+  const int maxTier = maxLevel ? min(10, (maxLevel - 1) / 10 + 1) : 0;
+  snprintf(label, sizeof(label), "MAX L%02d", maxLevel);
+  textAt(kWidth - 8 - textWidth(label, 2), 82, label, 2, maxTier ? tierColor(maxTier) : GREY);
+  gfx->drawFastHLine(4, 102, kWidth - 8, GREY);
+
+  // All populated tiers in two columns of five: "T3 L21-30" left-aligned,
+  // the AP count right-aligned in the same column.
+  int tierList[10], tierCount = 0;
+  for (int tier = 1; tier <= 10; ++tier)
+    if (tierCountAt(tier) > 0) tierList[tierCount++] = tier;
+  if (!tierCount) {
+    textCentered(kWidth / 2, 150, "AWAITING DATA", 2, GREY);
+    return;
+  }
+  for (int i = 0; i < tierCount; ++i) {
+    const int tier = tierList[i];
+    const int col = i / 5, row = i % 5;
+    const int x = 8 + col * 158, y = 110 + row * 26;
+    char range[16], count[16];
+    if (tier == 10 && maxLevel > 100) snprintf(range, sizeof(range), "T10 L91+");
+    else snprintf(range, sizeof(range), "T%d L%d-%d", tier, (tier - 1) * 10 + 1, tier * 10);
+    snprintf(count, sizeof(count), "%ld", static_cast<long>(tierCountAt(tier)));
+    textAt(x, y + 4, range, 1, tierColor(tier));
+    textAt(x + 150 - textWidth(count, 2), y, count, 2, tierColor(tier));
+  }
+}
+
+void drawCardScreen() {
+  drawPageHeader("OPERATOR");
+  uint8_t h = 0, m = 0;
+  char clockText[6];
+  if (readClock(h, m)) {
+    snprintf(clockText, sizeof(clockText), "%02u:%02u", h, m);
+    textAt(170, 10, clockText, 1, CYAN_AP);
+  }
+  if (strcmp(activityRank, "--") != 0 && activityRank[0])
+    textCentered(kWidth / 2, 40, activityRank, 1, 0x7CD6);
+
+  const char* callsign = operatorProfile.valid ? operatorProfile.username : "--";
+  textCentered(kWidth / 2, 52, callsign, fitSize(callsign, kWidth - 16), WHITE);
+
+  const char* gang = operatorProfile.valid ? operatorProfile.gang : "--";
+  const wdg::GangNameLayout layout = wdg::layoutGangName(gang, 25, 51);
+  char line1[97] = {}, line2[97] = {};
+  memcpy(line1, gang, layout.line1Len);
+  if (layout.twoLines()) memcpy(line2, gang + layout.line2Start, layout.line2Len);
+  const int gangY = layout.twoLines() ? 82 : 88;
+  textCentered(kWidth / 2, gangY, line1, layout.textSize, CYAN_AP);
+  if (line2[0]) textCentered(kWidth / 2, gangY + layout.textSize * 8 + 3, line2,
+                             layout.textSize, CYAN_AP);
+
+  const char* state = operatorProfile.valid ? "WDGWARS // SYNCED"
+                    : operatorProfile.refreshing ? "UPDATING PROFILE"
+                    : operatorProfile.failed ? "UPDATE UNAVAILABLE" : "AWAITING PROFILE";
+  textCentered(kWidth / 2, 114, state, 1,
+               operatorProfile.failed && !operatorProfile.valid ? YELLOW_AP : GREY);
+
+  char wifi[20], ble[20], total[20], badges[20];
+  if (operatorProfile.valid) {
+    formatCount(operatorProfile.wifi, wifi);
+    formatCount(operatorProfile.ble, ble);
+    formatCount(operatorProfile.total, total);
+    formatCount(operatorProfile.badges, badges);
+  } else {
+    strcpy(wifi, "--"); strcpy(ble, "--"); strcpy(total, "--"); strcpy(badges, "--");
+  }
+  struct Stat { const char* label; const char* value; uint16_t color; int cx; int y; };
+  const Stat stats[4] = {{"WI-FI", wifi, CYAN_AP, 80, 128}, {"BLE", ble, 0xFA36, 240, 128},
+                         {"TOTAL", total, WHITE, 80, 164}, {"BADGES", badges, GREEN_OK, 240, 164}};
+  for (const auto& s : stats) {
+    textCentered(s.cx, s.y, s.label, 1, GREY);
+    textCentered(s.cx, s.y + 11, s.value, fitSize(s.value, 150, 2), s.color);
+  }
+  drawButton(kCardButtonX[0], kCardButtonY, kCardButtonW, kCardButtonH, "GANG");
+  drawButton(kCardButtonX[1], kCardButtonY, kCardButtonW, kCardButtonH, "SETTINGS");
+}
+
+void drawTeamScreen() {
+  drawPageHeader("GANG");
+  if (teamScreen.noTeam) { textCentered(kWidth / 2, 110, "NO GANG FOUND", 2, YELLOW_AP); return; }
+  if (!teamScreen.valid) {
+    textCentered(kWidth / 2, 110, teamScreen.failed ? "GANG UNAVAILABLE" : "NO CACHED GANG", 2, GREY);
+    return;
+  }
+  const wdg::GangNameLayout layout = wdg::layoutGangName(teamScreen.name, 25, 51);
+  char line1[97] = {}, line2[97] = {};
+  memcpy(line1, teamScreen.name, layout.line1Len);
+  if (layout.twoLines()) memcpy(line2, teamScreen.name + layout.line2Start, layout.line2Len);
+  textCentered(kWidth / 2, 42, line1, layout.textSize, teamScreen.teamColor);
+  if (line2[0]) textCentered(kWidth / 2, 42 + layout.textSize * 8 + 3, line2,
+                             layout.textSize, teamScreen.teamColor);
+  struct Row { const char* label; int32_t value; uint16_t color; };
+  const Row rows[6] = {{"RANK", teamScreen.rank, YELLOW_AP},
+                       {"MEMBERS", static_cast<int32_t>(teamScreen.memberCount), CYAN_AP},
+                       {"WI-FI", teamScreen.wifi, CYAN_AP}, {"BLE", teamScreen.ble, CYAN_AP},
+                       {"TOTAL", teamScreen.total, CYAN_AP}, {"CREDITS", teamScreen.credits, CYAN_AP}};
+  for (int i = 0; i < 6; ++i) {
+    const int col = i % 2, row = i / 2;
+    const int x = 10 + col * 156, y = 92 + row * 48;
+    char number[20];
+    if (rows[i].value < 0) snprintf(number, sizeof(number), "--");
+    else snprintf(number, sizeof(number), "%ld", static_cast<long>(rows[i].value));
+    textAt(x, y, rows[i].label, 1, GREY);
+    textAt(x, y + 12, number, fitSize(number, 146, 2), rows[i].color);
+  }
+}
+
+void drawBrightnessChoices() {
+  static const char* names[3] = {"LOW", "MED", "HIGH"};
+  for (int i = 0; i < 3; ++i)
+    drawButton(kChoiceX[i], kBrightnessRowY, kChoiceW, kChoiceH, names[i], brightnessLevel == i);
+}
+void drawStaleChoices() {
+  static const char* names[3] = {"30M", "60M", "240M"};
+  static const uint16_t values[3] = {30, 60, 240};
+  for (int i = 0; i < 3; ++i)
+    drawButton(kChoiceX[i], kStaleRowY, kChoiceW, kChoiceH, names[i],
+               staleIntervalMinutes == values[i]);
+}
+void drawSettingsScreen() {
+  drawPageHeader("SETTINGS");
+  textAt(10, 56, "BRIGHTNESS", 2, MAGENTA);
+  drawBrightnessChoices();
+  textAt(10, 140, "SECTOR SYNC", 2, MAGENTA);
+  drawStaleChoices();
+}
+
+void tickProfileTimeout() {
+  if (operatorProfile.refreshing && millis() - operatorProfile.requestedAtMs > 40000UL) {
+    operatorProfile.refreshing = false;
+    operatorProfile.failed = true;
+    if (!operatorProfile.valid && activeNavigation &&
+        activeNavigation->screen == SCREEN_CARD) drawCardScreen();
+  }
+}
+}  // namespace
+
+// ==================================================================== Display.h
+
+void initializeDisplay() {
+  ledcAttach(kBacklight, 5000, 8);
+  ledcWrite(kBacklight, 0);
+  if (!gfx->begin()) {
+    Serial.println("CYD display init FAILED");
+    while (true) delay(1000);
+  }
+  gfx->fillScreen(BG);
+  loadSettings();
+  applyBrightness();
+  loadGangSummary();
+  Serial.println("CYD display ready (ST7789 320x240 landscape)");
+}
+
+void setDisplayAsleep(bool asleep) {
+  panelAsleep = asleep;
+  if (asleep) gfx->displayOff(); else gfx->displayOn();
+  applyBrightness();
+}
+
+void showScreen(const Navigation& navigation) {
+  // Only a real transition into OPERATOR or GANG asks the phone for fresh data.
+  static ScreenMode previousScreen = SCREEN_3X3;
+  const bool justOpenedTeam = navigation.screen == SCREEN_TEAM && previousScreen != SCREEN_TEAM;
+  const bool justOpenedOperator = navigation.screen == SCREEN_CARD && previousScreen != SCREEN_CARD;
+  previousScreen = navigation.screen;
+  activeNavigation = &navigation;
+  if (justOpenedTeam) { teamScreen.refreshing = true; requestTeamSummary(); }
+  if (justOpenedOperator) {
+    operatorProfile.refreshing = true;
+    operatorProfile.failed = false;
+    operatorProfile.requestedAtMs = millis();
+    requestOperatorProfile();
+  }
+  switch (navigation.screen) {
+    case SCREEN_3X3: draw3x3Screen(); drawSidePanel(); break;
+    case SCREEN_5X5: draw5x5Screen(); drawSidePanel(); break;
+    case SCREEN_DETAIL: drawDetailScreen(); break;
+    case SCREEN_CARD: drawCardScreen(); break;
+    case SCREEN_TEAM: drawTeamScreen(); break;
+    case SCREEN_SETTINGS:
+    case SCREEN_VISUALIZER_SETTINGS:  // no microphone on the CYD
+      drawSettingsScreen();
+      break;
+  }
+}
+
+void refreshCachedGridTiles(const Navigation& navigation) {
+  if (navigation.screen == SCREEN_3X3) {
+    if (!signature3x3Ready || last3x3Live != live3x3Data ||
+        last3x3Viewport != viewportDisplayActive()) { showScreen(navigation); return; }
+    if (viewportDisplayActive()) return;
+    for (int slot = 0; slot < 9; ++slot) {
+      const uint64_t sig = fingerprint3x3(slot);
+      if (sig == signature3x3[slot]) continue;
+      draw3x3Tile(slot);
+      signature3x3[slot] = sig;
+    }
+  } else if (navigation.screen == SCREEN_5X5) {
+    if (!signature5x5Ready || last5x5Live != live3x3Data ||
+        last5x5Viewport != viewportDisplayActive()) { showScreen(navigation); return; }
+    if (viewportDisplayActive()) return;
+    for (int slot = 0; slot < 25; ++slot) {
+      const uint64_t sig = fingerprint5x5(slot);
+      if (sig == signature5x5[slot]) continue;
+      draw5x5Tile(slot);
+      signature5x5[slot] = sig;
+    }
+  } else if (navigation.screen == SCREEN_DETAIL) {
+    showScreen(navigation);
+  }
+}
+
+void drawBlePairingCode(uint32_t code) {
+  gfx->fillScreen(BG);
+  textCentered(kWidth / 2, 40, "BLE PAIRING", 3, CYAN_AP);
+  char digits[7];
+  snprintf(digits, sizeof(digits), "%06lu", static_cast<unsigned long>(code));
+  textCentered(kWidth / 2, 96, digits, 5, CYAN_AP);
+  textCentered(kWidth / 2, 160, "ENTER ON YOUR PHONE", 2, WHITE);
+  textCentered(kWidth / 2, 196, "Only pair when your phone asks", 1, GREY);
+}
+
+void setOperatorProfile(const char* username, const char* gang, uint32_t wifi,
+                        uint32_t ble, uint32_t total, uint32_t badges) {
+  if (operatorProfile.valid && strcmp(operatorProfile.username, username) != 0) {
+    snprintf(activityRank, sizeof(activityRank), "--");
+    activityDays30 = -1;
+  }
+  snprintf(operatorProfile.username, sizeof(operatorProfile.username), "%s", username);
+  snprintf(operatorProfile.gang, sizeof(operatorProfile.gang), "%s", gang);
+  operatorProfile.wifi = wifi; operatorProfile.ble = ble;
+  operatorProfile.total = total; operatorProfile.badges = badges;
+  operatorProfile.valid = true; operatorProfile.refreshing = false; operatorProfile.failed = false;
+  persistLastGoodOperator(operatorProfile.username, operatorProfile.gang, wifi, ble, total, badges);
+  if (activeNavigation && activeNavigation->screen == SCREEN_CARD) drawCardScreen();
+}
+
+void operatorProfileFetchFailed() {
+  operatorProfile.refreshing = false;
+  operatorProfile.failed = true;
+  if (!operatorProfile.valid && activeNavigation && activeNavigation->screen == SCREEN_CARD)
+    drawCardScreen();
+}
+
+void resetAccountPersonalDisplay() {
+  operatorProfile = OperatorProfileData{};
+  teamScreen = TeamScreenData{};
+  lastSavedGang = SavedGangSummary{};
+  haveSavedGang = false;
+  snprintf(activityRank, sizeof(activityRank), "--");
+  activityDays30 = -1;
+  if (activeNavigation && activeNavigation->screen == SCREEN_CARD) drawCardScreen();
+  if (activeNavigation && activeNavigation->screen == SCREEN_TEAM) drawTeamScreen();
+}
+
+void restoreScopedGangAfterProfile() {
+  teamScreen = TeamScreenData{};
+  loadGangSummary();
+  if (activeNavigation && activeNavigation->screen == SCREEN_TEAM) drawTeamScreen();
+}
+
+void setOperatorActivity(const char* rank, int days) {
+  static const char* allowed[] = {"MACHINE", "RELENTLESS", "COMMITTED", "REGULAR", "CASUAL", "DORMANT"};
+  const char* selected = "--";
+  for (const auto* name : allowed) if (strcmp(name, rank) == 0) { selected = name; break; }
+  snprintf(activityRank, sizeof(activityRank), "%s", selected);
+  activityDays30 = days >= 0 && days <= 30 ? days : -1;
+  if (activeNavigation && activeNavigation->screen == SCREEN_CARD) drawCardScreen();
+}
+
+void setTeamSummary(const char* name, int32_t rank, uint32_t memberCount, int32_t wifi,
+                    int32_t ble, int32_t total, int32_t credits, uint16_t teamColor) {
+  snprintf(teamScreen.name, sizeof(teamScreen.name), "%s", name);
+  teamScreen.rank = rank; teamScreen.memberCount = memberCount;
+  teamScreen.wifi = wifi; teamScreen.ble = ble; teamScreen.total = total;
+  teamScreen.credits = credits; teamScreen.teamColor = teamColor;
+  teamScreen.valid = true; teamScreen.noTeam = false; teamScreen.failed = false;
+  teamScreen.refreshing = false;
+  saveGangSummary();
+  if (activeNavigation && activeNavigation->screen == SCREEN_TEAM) drawTeamScreen();
+}
+void setTeamNoTeam() {
+  teamScreen = TeamScreenData{};
+  teamScreen.noTeam = true;
+  saveGangSummary(true);
+  if (activeNavigation && activeNavigation->screen == SCREEN_TEAM) drawTeamScreen();
+}
+void setTeamFetchFailed() {
+  teamScreen.refreshing = false;
+  teamScreen.failed = true;
+  if (activeNavigation && activeNavigation->screen == SCREEN_TEAM) drawTeamScreen();
+}
+bool teamDataAvailable() { return teamScreen.valid; }
+
+// ---------------------------------------------------------------- status ticker
+bool isHudInitializing() { return hudStatus == HudStatus::Initializing; }
+bool isHudAnnouncementActive() { return hudStatus != HudStatus::Idle; }
+
+static void setStatus(HudStatus next) {
+  hudStatus = next;
+  statusStarted = millis();
+  drawHudStatus(true);
+}
+void startHudTicker(const char*) { setStatus(HudStatus::Fetching); }
+void startHudSynchronizing() { setStatus(HudStatus::Synchronizing); }
+void startHudChecking() {
+  if (hudStatus == HudStatus::Fetching || hudStatus == HudStatus::Synchronizing) return;
+  setStatus(HudStatus::Checking);
+}
+void stopHudChecking() { if (hudStatus == HudStatus::Checking) stopHudTicker(true); }
+void startHudCompletion() { setStatus(HudStatus::Complete); }
+void stopHudTicker(bool) { setStatus(HudStatus::Idle); }
+
+void tickHudTicker() {
+  const uint32_t now = millis();
+  if (hudStatus == HudStatus::Checking && now - statusStarted >= 8000UL) { stopHudChecking(); return; }
+  if (hudStatus == HudStatus::Complete && now - statusStarted >= 1500UL) { stopHudTicker(false); return; }
+  static uint32_t lastFrame = 0;
+  if (now - lastFrame < 100UL) return;
+  lastFrame = now;
+  drawHudStatus(false);  // repaints only when the text or progress changed
+}
+
+void tickConnectionIcons() {
+  static uint32_t lastCheck = 0;
+  if (millis() - lastCheck < 1000UL) return;
+  lastCheck = millis();
+  if (onGrid()) {
+    drawLinkState();
+    drawSideClock();
+  } else if (activeNavigation && (activeNavigation->screen == SCREEN_CARD ||
+                                  activeNavigation->screen == SCREEN_TEAM)) {
+    tickProfileTimeout();
+  }
+}
+
+bool syncOperatorClock(uint16_t year, uint8_t month, uint8_t day, uint8_t hours,
+                       uint8_t minutes, uint8_t seconds, uint8_t weekday) {
+  const bool leap = (year % 4 == 0) && ((year % 100 != 0) || (year % 400 == 0));
+  static constexpr uint8_t daysPerMonth[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  if (year < 2020 || year > 2099 || month < 1 || month > 12 || day < 1 ||
+      day > daysPerMonth[month - 1] + (month == 2 && leap) || hours > 23 ||
+      minutes > 59 || seconds > 59 || weekday > 6)
+    return false;
+  clockSecondsOfDay = hours * 3600UL + minutes * 60UL + seconds;
+  clockAnchorMs = millis();
+  clockValid = true;
+  return true;
+}
+
+void tickLiveHeading() {
+  const uint32_t now = millis();
+  if (now - lastHeadingCheckMs < 250UL) return;
+  lastHeadingCheckMs = now;
+  float bearing = 0.0f, speedMph = 0.0f;
+  uint32_t serial = 0;
+  if (!getGpsHeadingUpdate(bearing, speedMph, serial) || gpsFixAgeMs() > 3000UL ||
+      serial == consumedBearingSerial) return;
+  consumedBearingSerial = serial;
+  if (speedMph < 5.0f) return;  // stationary GPS noise never turns the arrow
+  const int octant = static_cast<int>(floorf((bearing + 22.5f) / 45.0f)) % 8;
+  if (octant == displayedHeading) return;
+  displayedHeading = octant;
+  if (onGrid()) drawHeadingArrow();
+}
+
+int sectorIndexForGridPosition(int slot) { return slot >= 0 && slot < 9 ? slot : 4; }
+
+void setSettingsBrightnessLevel(uint8_t level) {
+  if (level >= 3 || brightnessLevel == level) return;
+  brightnessLevel = level;
+  applyBrightness();
+  Preferences prefs;
+  if (prefs.begin("wdghud", false)) {
+    prefs.putUChar("brightnessRaw", kBrightnessSteps[level]);
+    prefs.end();
+  }
+  if (activeNavigation && activeNavigation->screen == SCREEN_SETTINGS) drawBrightnessChoices();
+}
+
+uint16_t getStaleIntervalMinutes() { return staleIntervalMinutes; }
+void selectStaleIntervalMinutes(uint16_t minutes) {
+  if ((minutes != 30 && minutes != 60 && minutes != 240) || minutes == staleIntervalMinutes) return;
+  staleIntervalMinutes = minutes;
+  Preferences prefs;
+  if (prefs.begin("wdghud", false)) {
+    prefs.putUShort("staleMinutes", staleIntervalMinutes);
+    prefs.end();
+  }
+  notifyStaleIntervalChanged(staleIntervalMinutes);
+  if (activeNavigation && activeNavigation->screen == SCREEN_SETTINGS) drawStaleChoices();
+}
+
+// No microphone on the CYD: the visualizer settings are fixed off.
+bool isVisualizerEnabled() { return false; }
+bool isVisualizerRainbowMode() { return false; }
+void toggleVisualizerEnabled() {}
+void toggleVisualizerColorMode() {}
+void selectVisualizerPaletteColor(uint8_t) {}
+
+// IdleAudio.h stubs (IdleAudio.cpp drives the watch's ES7210 microphone).
+void initializeIdleAudio() {}
+void setIdleAudioActive(bool) {}
+bool getIdleAudioLevels(uint8_t (&)[20]) { return false; }
+IdleAudioState getIdleAudioState() { return IdleAudioState::Unavailable; }

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <string>
 #include "BleTransport.h"
+#include "BoardConfig.h"
 #include "BleSecurityPolicy.h"
 #include "AccountScopedStore.h"
 #include "Display.h"
@@ -597,7 +598,7 @@ void initializeBle() {
   ownerQueue = xQueueCreate(2, sizeof(OwnerPacket));
   teamQueue = xQueueCreate(8, sizeof(TeamPacket));
   clockQueue = xQueueCreate(1, sizeof(ClockSync));
-  NimBLEDevice::init("WDG HUD");
+  NimBLEDevice::init(WDG_BLE_NAME);
   // DisplayOnly + Android passkey entry: authenticated LE Secure Connections
   // with persistent bonding. Keep the device name and UUIDs for migration.
   NimBLEDevice::setSecurityAuth(true, true, true);
@@ -615,7 +616,7 @@ void initializeBle() {
 
   NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
   advertising->addServiceUUID(SERVICE_UUID);
-  advertising->setName("WDG HUD");
+  advertising->setName(WDG_BLE_NAME);
   advertising->start();
 }
 

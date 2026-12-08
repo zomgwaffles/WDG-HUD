@@ -50,7 +50,6 @@ class DrivingSessionService : Service() {
         const val ACTION_UI_ACTIVE = "com.example.wdghud.UI_ACTIVE"
         private const val CHANNEL = "wdghud_drive"
         private const val NOTIF_ID = 13013
-        private const val WATCH_NAME = "WDG HUD"
         private val SERVICE_UUID = UUID.fromString("e4c1a100-7c0d-4f91-a2d4-7a50a9d1b001")
         private val COMMAND_UUID = UUID.fromString("e4c1a101-7c0d-4f91-a2d4-7a50a9d1b001")
         private val RESPONSE_UUID = UUID.fromString("e4c1a102-7c0d-4f91-a2d4-7a50a9d1b001")
@@ -77,6 +76,8 @@ class DrivingSessionService : Service() {
     private var active = false
     private var activityVisible = true
     private var scanning = false
+    // Watch or CYD, read from the user's choice when each scan starts.
+    private var scanTarget = HudDevice.WATCH
     private val bleRetry = RecoveryBackoff()
     // G5A43: same heartbeat policy when the foreground service owns BLE.
     private val linkHealth = BleLinkHealth()
@@ -810,7 +811,7 @@ class DrivingSessionService : Service() {
 
     private val bleScanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
-            if (result.scanRecord?.deviceName != WATCH_NAME || gatt != null) return
+            if (!scanTarget.matches(result.scanRecord?.deviceName) || gatt != null) return
             stopBleScan()
             try {
                 // First-time pairing must be initiated in the visible app;
@@ -1734,6 +1735,7 @@ class DrivingSessionService : Service() {
             val scanner = bluetooth.adapter?.bluetoothLeScanner ?: run {
                 bleRetry.fail(now()); return
             }
+            scanTarget = HudDevice.load(this)
             scanning = true
             scanner.startScan(bleScanCallback)
             main.removeCallbacks(stopScanTimer)

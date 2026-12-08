@@ -1,5 +1,8 @@
 #include <Arduino.h>
+#include "BoardConfig.h"
+#ifndef WDG_BOARD_CYD
 #include "HWCDC.h"
+#endif
 #include "Display.h"
 #include "Touch.h"
 #include "Navigation.h"
@@ -11,7 +14,12 @@
 #include "esp_heap_caps.h"
 #include "ScreenSleepPolicy.h"
 
+#ifdef WDG_BOARD_CYD
+// The CYD has no native USB; its USB port is a serial bridge on UART0.
+#define USBSerial Serial
+#else
 HWCDC USBSerial;
+#endif
 Navigation navigation;
 // Only the pairing passkey overlay is temporary; stored HUD data is intact.
 static bool pairingOverlayVisible = false;
@@ -104,7 +112,7 @@ void setup() {
 
     delay(1000);
     initializeBle();
-    pinMode(0, INPUT_PULLUP); // Waveshare BOOT: GPIO0, active low. Do not hold while resetting.
+    pinMode(0, INPUT_PULLUP); // BOOT button on both boards: GPIO0, active low. Do not hold while resetting.
     screenSleep = wdg::ScreenSleepPolicy(millis());
 }
 

@@ -87,7 +87,6 @@ private const val PROFILE_CARD_ASPECT = 2.4f
 class MainActivity : ComponentActivity() {
     companion object {
         private const val TAG = "WDGHUD_BLE"
-        private const val WATCH_NAME = "WDG HUD"
         private val SERVICE_UUID = UUID.fromString("e4c1a100-7c0d-4f91-a2d4-7a50a9d1b001")
         private val COMMAND_UUID = UUID.fromString("e4c1a101-7c0d-4f91-a2d4-7a50a9d1b001")
         private val RESPONSE_UUID = UUID.fromString("e4c1a102-7c0d-4f91-a2d4-7a50a9d1b001")
@@ -1046,6 +1045,8 @@ class MainActivity : ComponentActivity() {
     private var commandCharacteristic: BluetoothGattCharacteristic? = null
     private var responseCharacteristic: BluetoothGattCharacteristic? = null
     private var ready by mutableStateOf(false)
+    // Which HUD to pair with: the watch or the CYD (see HudDevice).
+    private var hudDevice by mutableStateOf(HudDevice.WATCH)
     // G4B negotiation is per GATT connection. Unanswered/legacy watches remain legacy.
     private var watchCapsState = "UNKNOWN"
     private var watchAccountCapable = false // ACCOUNT1 required for personal BLE payloads.
@@ -1866,8 +1867,8 @@ class MainActivity : ComponentActivity() {
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val name = result.scanRecord?.deviceName ?: "Unnamed device"
-            if (name == WATCH_NAME) {
-                runOnUiThread { watchDevice = result.device; status = "Found WDG HUD!" }
+            if (hudDevice.matches(name)) {
+                runOnUiThread { watchDevice = result.device; status = "Found $name!" }
                 stopScanning()
                 if (connectAfterScan) {
                     connectAfterScan = false
@@ -1923,6 +1924,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Switch the paired HUD between the watch and the CYD, then look for the new one. */
+    private fun selectHudDevice(device: HudDevice) {
+        if (device == hudDevice) return
+        hudDevice = device
+        HudDevice.save(this, device)
+        Log.i(TAG, "HUD device -> ${device.name}")
+        stopScanning()
+        watchGatt?.let { closeGatt(it) }
+        watchDevice = null
+        watchPairingInProgress = false
+        pairingAddress = null
+        pairingRejected = false
+        status = "Looking for the ${device.spoken}..."
+        startScanning(autoConnect = true)
+    }
+
     private fun connectToWatch() {
         if (accountFence.blocked) {
             status = "Verify WDGWars access key before connecting watch"
@@ -1938,7 +1955,7 @@ class MainActivity : ComponentActivity() {
                     watchPairingInProgress = true
                     pairingStartMs = android.os.SystemClock.elapsedRealtime()
                     pairingAddress = device.address
-                    status = "Pairing... enter code shown on the watch"
+                    status = "Pairing... enter code shown on the ${hudDevice.spoken}"
                     return
                 }
                 BleBondPolicy.ForegroundAction.PAIR -> {
@@ -1949,7 +1966,7 @@ class MainActivity : ComponentActivity() {
                     pairingAddress = device.address
                     val started = device.createBond()
                     if (started) {
-                        status = "Pairing... enter code shown on the watch"
+                        status = "Pairing... enter code shown on the ${hudDevice.spoken}"
                         Log.i(TAG, "G5A44 BOND_REQUESTED owner=activity")
                     } else {
                         watchPairingInProgress = false
@@ -2968,6 +2985,7 @@ class MainActivity : ComponentActivity() {
             ContextCompat.RECEIVER_EXPORTED)
         bondReceiverRegistered = true
         websiteLoginVerified = getPreferences(Context.MODE_PRIVATE).getBoolean("website_login_verified", false)
+        hudDevice = HudDevice.load(this)
         apiKey = restoreApiKey()
         accountFence.restore(apiKey, accountFencePrefs.getBoolean("pending", false))
         loadProfileCardForAccount(apiKey)
@@ -3139,9 +3157,19 @@ class MainActivity : ComponentActivity() {
 
                         // Link state lives in the header; BLE STATUS below still shows scanning / handshake.
                         HudPanel(
-                            if (ready) "WATCH UPLINK // ESTABLISHED" else "WATCH UPLINK // DISCONNECTED",
+                            if (ready) "${hudDevice.label} UPLINK // ESTABLISHED" else "${hudDevice.label} UPLINK // DISCONNECTED",
                             "02", if (ready) HudGreen else HudRed
                         ) {
+                            HudReadout("HUD DEVICE", "Pairs with the device advertising \"${hudDevice.bleName}\"")
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                HudDevice.values().forEach { device ->
+                                    HudToggle(device.label, device == hudDevice, Modifier.weight(1f)) {
+                                        selectHudDevice(device)
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(9.dp))
                             HudReadout("BLE STATUS", status)
                             Spacer(Modifier.height(9.dp))
                             HudReadout("LINK HEALTH", bleHealthText)
@@ -3151,7 +3179,7 @@ class MainActivity : ComponentActivity() {
                             HudReadout("GPS PACKETS / ACKNOWLEDGED", "$gpsSentCount TX  /  $gpsAckCount ACK")
                             if (!ready) {
                                 Spacer(Modifier.height(14.dp))
-                                HudSecondaryAction("RECONNECT WATCH") {
+                                HudSecondaryAction("RECONNECT ${hudDevice.label}") {
                                     val missing = permissions.filter {
                                         checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
                                     }

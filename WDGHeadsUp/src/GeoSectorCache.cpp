@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <new>
 #include <vector>
 #include "GeoSectorCache.h"
 #include "GeoPackedLevels.h"
@@ -178,8 +180,16 @@ bool decode(const std::vector<uint8_t>& b) {
   uint8_t centered=b[p++]; if (centered>1) return false;
   if (!get32(b,p,end,n) || !get32(b,p,end,e) || p>=end) return false;
   uint8_t count=b[p++]; if(count>kCapacity) return false;
+#ifdef WDG_BOARD_CYD
+  // The CYD's ESP32 has far less static RAM than the watch's S3: borrow this
+  // 29 KB boot-only scratch copy from the heap instead of keeping it forever.
+  std::unique_ptr<Record[]> restoreBuffer(new (std::nothrow) Record[kCapacity]);
+  if (!restoreBuffer) return false;
+  Record* restore = restoreBuffer.get();
+#else
   static Record restore[kCapacity]; // No stack spike.
   for (auto& r:restore) r=Record{};
+#endif
   for (uint8_t i=0;i<count;++i) {
     uint32_t rn=0,re=0,total=0; uint16_t color=0,rawCount=0;
     if(!get32(b,p,end,rn)||!get32(b,p,end,re)||!get32(b,p,end,total)||total>INT_MAX||

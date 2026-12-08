@@ -210,6 +210,24 @@ internal fun HudSecondaryAction(label: String, onClick: () -> Unit) {
     }
 }
 
+/** One option of a two-way choice: filled cyan when selected, outlined otherwise. */
+@Composable
+internal fun HudToggle(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 44.dp),
+        shape = RoundedCornerShape(4.dp),
+        border = BorderStroke(1.dp, if (selected) HudCyan else HudBorder),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (selected) HudCyan else Color.Transparent,
+            contentColor = if (selected) HudBackground else HudBlue
+        ),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+    ) {
+        Text(label, fontFamily = FontFamily.Monospace, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
 /** Map pin: filled teardrop with a hollow centre. */
 @Composable
 private fun GpsPinIcon(color: Color, modifier: Modifier) {
