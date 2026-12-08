@@ -284,6 +284,13 @@ uint8_t lossLevelForSlot(int slot, int side) {
   const int half = side / 2;
   return lossLevelAt(north + half - slot / side, east + slot % side - half);
 }
+// RGB565 at [percent] brightness: a dark tint of a gang color for its banner.
+uint16_t dimColor(uint16_t c, int percent) {
+  const int r = ((c >> 11) & 31) * percent / 100, g = ((c >> 5) & 63) * percent / 100,
+            b = (c & 31) * percent / 100;
+  return static_cast<uint16_t>((r << 11) | (g << 5) | b);
+}
+
 uint16_t lossColor(uint8_t level) {
   // Same colors as the phone HUD: grey 25+, yellow 50+, orange 100+, red 500+.
   switch (level) {
@@ -573,53 +580,66 @@ void draw5x5Screen() {
   last5x5Viewport = viewportDisplayActive();
 }
 
-// Sector Intel's second page: the phone's MY LOSSES panel for this sector.
-void drawLossPage(const wdg::LossDetail& loss, uint16_t color) {
+// The phone's MY LOSSES panel, at the foot of Sector Intel (y top..239).
+void drawLossPanel(const wdg::LossDetail& loss, uint16_t color, int top) {
+  constexpr int x = 4, w = kWidth - 8;
+  const int h = kHeight - 2 - top;
+  gfx->fillRoundRect(x, top, w, h, 6, dimColor(color, 18));
+  gfx->drawRoundRect(x, top, w, h, 6, color);
+  gfx->fillRoundRect(x, top, 5, h, 2, color);
+
+  // Line 1: LOST // -61 AP, flips on the right.
   char line[64];
   snprintf(line, sizeof(line), "%s // -%ld AP", loss.lost ? "LOST" : "SKIRMISH",
            static_cast<long>(loss.apsLost));
-  textAt(8, 48, line, fitSize(line, kWidth - 16, 3), color);
-  int y = 88;
+  textAt(x + 12, top + 6, line, 2, color);
+  snprintf(line, sizeof(line), "%ld FLIP%s", static_cast<long>(loss.flips), loss.flips == 1 ? "" : "S");
+  textAt(x + w - 8 - textWidth(line, 1), top + 10, line, 1, GREY);
+
+  // Line 2: BY <attacker> in the attacker's gang color.
+  int y = top + 27;
   if (loss.attacker[0]) {
-    const uint8_t size = fitSize(loss.attacker, kWidth - 16 - 36, 2);
-    textAt(8, y + (size == 2 ? 0 : 4), "BY", size == 2 ? 2 : 1, GREY);
-    textAt(8 + (size == 2 ? 36 : 18), y, loss.attacker, size,
-           loss.attackerColor >= 0 ? static_cast<uint16_t>(loss.attackerColor) : WHITE);
-    y += 30;
+    const uint16_t attackerColor =
+        loss.attackerColor >= 0 ? static_cast<uint16_t>(loss.attackerColor) : WHITE;
+    const uint8_t size = fitSize(loss.attacker, w - 48, 2);
+    textAt(x + 12, y + (size == 2 ? 4 : 0), "BY", 1, GREY);
+    textAt(x + 30, y, loss.attacker, size, attackerColor);
+    y += size * 8 + 4;
+  }
+
+  // Line 3: who holds it now, and when the last loss was.
+  char age[16] = {}, when[24] = {};
+  if (loss.ageSeconds >= 0) {
+    lossAgeLabel(loss.ageSeconds, age, sizeof(age));
+    snprintf(when, sizeof(when), "LAST %s", age);
   }
   if (loss.lost) {
-    snprintf(line, sizeof(line), "NOW HELD BY %s (%ld AP)", loss.owner,
-             static_cast<long>(loss.ownerAps));
-    textAt(8, y, line, fitSize(line, kWidth - 16, 2), WHITE);
-    y += 30;
+    snprintf(line, sizeof(line), "HELD BY %s (%ld AP)", loss.owner, static_cast<long>(loss.ownerAps));
+    const int room = w - 24 - (when[0] ? textWidth(when, 1) + 10 : 0);
+    if (textWidth(line, 1) > room) line[max(0, room / 6)] = '\0';
+    textAt(x + 12, y, line, 1, WHITE);
+  } else {
+    textAt(x + 12, y, "STILL OURS - UNDER ATTACK", 1, WHITE);
   }
-  char age[16] = {};
-  if (loss.ageSeconds >= 0) lossAgeLabel(loss.ageSeconds, age, sizeof(age));
-  snprintf(line, sizeof(line), "%ld FLIP%s%s%s", static_cast<long>(loss.flips),
-           loss.flips == 1 ? "" : "S", age[0] ? "  -  LAST " : "", age);
-  textAt(8, y, line, fitSize(line, kWidth - 16, 2), GREY);
-  gfx->drawRoundRect(2, 40, kWidth - 4, y + 26 - 40, 6, color);
+  if (when[0]) textAt(x + w - 8 - textWidth(when, 1), y, when, 1, GREY);
 }
 
 void drawDetailScreen() {
   drawPageHeader("SECTOR INTEL");
-  // H8.40: the sector's WDGWars losses, one tap away as on the phone.
+  // H8.41: the sector's WDGWars losses share the page with the tiers.
   int32_t lossNorth = 0, lossEast = 0;
   wdg::LossDetail loss;
-  if (inspectedSector(lossNorth, lossEast) && lossDetailAt(lossNorth, lossEast, loss)) {
-    const uint8_t level = lossLevelAt(lossNorth, lossEast);
-    const uint16_t color = level ? lossColor(level) : GREY;
-    const bool lossPage = activeNavigation->detailPage == 1;
-    gfx->fillRoundRect(kLossButtonX, kBackY, kLossButtonW, kBackH, 6, color);
-    gfx->fillRoundRect(kLossButtonX + 2, kBackY + 2, kLossButtonW - 4, kBackH - 4, 5, BG);
-    textCentered(kLossButtonX + kLossButtonW / 2, kBackY + 6, lossPage ? "TIERS" : "LOSS", 2,
-                 color);
-    if (lossPage) { drawLossPage(loss, color); return; }
-  }
+  const bool hasLoss = inspectedSector(lossNorth, lossEast) && lossDetailAt(lossNorth, lossEast, loss);
+  const uint8_t lossLevel = hasLoss ? lossLevelAt(lossNorth, lossEast) : 0;
+  const uint16_t lossTint = lossLevel ? lossColor(lossLevel) : GREY;
+  // Loss panel height: two lines plus the attacker line when there is one.
+  const int lossTop = hasLoss ? (loss.attacker[0] ? 176 : 192) : kHeight;
+
   const bool from5x5 = activeNavigation && activeNavigation->detailFrom5x5;
   if (viewportDisplayActive() && !from5x5) {
-    textCentered(kWidth / 2, 100, "TIER DATA NOT LOADED", 2, YELLOW_AP);
-    textCentered(kWidth / 2, 130, "SYNC FOR FULL SECTOR DETAIL", 1, GREY);
+    textCentered(kWidth / 2, hasLoss ? 80 : 100, "TIER DATA NOT LOADED", 2, YELLOW_AP);
+    textCentered(kWidth / 2, hasLoss ? 108 : 130, "SYNC FOR FULL SECTOR DETAIL", 1, GREY);
+    if (hasLoss) drawLossPanel(loss, lossTint, lossTop);
     return;
   }
   const int index = activeNavigation ? activeNavigation->selectedSector : 4;
@@ -644,53 +664,66 @@ void drawDetailScreen() {
     return from5x5 ? inspectTiers[tier] : liveTierCounts[index][tier];
   };
 
-  // Gang owner in the official gang color; unknown/unclaimed stay grey.
+  // Owner banner: gang name in its color on a dark tint of it.
   const char* gang = sector.gangName[0] ? sector.gangName : "UNKNOWN";
   const bool knownGang = sector.gangName[0] && strcmp(sector.gangName, "UNKNOWN") != 0 &&
                          strcmp(sector.gangName, "UNCLAIMED") != 0;
+  const uint16_t gangColor = knownGang ? sector.territoryColor : GREY;
   const wdg::GangNameLayout layout = wdg::layoutGangName(gang, 25, 51);
   char line1[97] = {}, line2[97] = {};
   memcpy(line1, gang, layout.line1Len);
   if (layout.twoLines()) memcpy(line2, gang + layout.line2Start, layout.line2Len);
-  const uint16_t gangColor = knownGang ? sector.territoryColor : GREY;
   const int lineH = layout.textSize * 8 + 3;
-  textCentered(kWidth / 2, 40, line1, layout.textSize, gangColor);
-  if (line2[0]) textCentered(kWidth / 2, 40 + lineH, line2, layout.textSize, gangColor);
+  constexpr int bannerY = 38;
+  const int bannerH = (line2[0] ? 2 : 1) * lineH + 9;
+  gfx->fillRoundRect(4, bannerY, kWidth - 8, bannerH, 6, dimColor(gangColor, 22));
+  gfx->fillRoundRect(4, bannerY, 5, bannerH, 2, gangColor);
+  textCentered(kWidth / 2, bannerY + 6, line1, layout.textSize, gangColor);
+  if (line2[0]) textCentered(kWidth / 2, bannerY + 6 + lineH, line2, layout.textSize, gangColor);
 
+  // TOTAL AP and the highest level present.
+  const int statY = bannerY + bannerH + 6;
   char label[40];
-  snprintf(label, sizeof(label), "TOTAL AP: %d", sector.total);
-  textAt(8, 82, label, 2, WHITE);
+  textAt(8, statY + 4, "TOTAL AP", 1, GREY);
+  snprintf(label, sizeof(label), "%d", sector.total);
+  textAt(62, statY, label, 2, WHITE);
   int maxLevel = 0;
   for (int level = 1; level <= 255; ++level)
     if (rawLevelAt(level) > 0) maxLevel = level;
   const int maxTier = maxLevel ? min(10, (maxLevel - 1) / 10 + 1) : 0;
-  snprintf(label, sizeof(label), "MAX L%02d", maxLevel);
-  textAt(kWidth - 8 - textWidth(label, 2), 82, label, 2, maxTier ? tierColor(maxTier) : GREY);
-  gfx->drawFastHLine(4, 102, kWidth - 8, GREY);
+  snprintf(label, sizeof(label), "L%02d", maxLevel);
+  const int maxX = kWidth - 8 - textWidth(label, 2);
+  textAt(maxX - 30, statY + 4, "MAX", 1, GREY);
+  textAt(maxX, statY, label, 2, maxTier ? tierColor(maxTier) : GREY);
+  const int listTop = statY + 22;
+  gfx->drawFastHLine(4, listTop - 3, kWidth - 8, GREY);
 
-  // All populated tiers in two columns of five: "T3 L21-30" left-aligned,
-  // the AP count right-aligned in the same column.
+  // All populated tiers in two columns of five: "T3 L21-30" left, the AP count
+  // right-aligned. Rows shrink to fit above the loss panel.
   int tierList[10], tierCount = 0;
   for (int tier = 1; tier <= 10; ++tier)
     if (tierCountAt(tier) > 0) tierList[tierCount++] = tier;
+  const int listBottom = lossTop - 4;
   if (!tierCount) {
-    textCentered(kWidth / 2, 150, "AWAITING DATA", 2, GREY);
-    return;
+    textCentered(kWidth / 2, (listTop + listBottom) / 2 - 8, "AWAITING DATA", 2, GREY);
+  } else {
+    const int rows = min(5, tierCount > 5 ? 5 : tierCount);
+    const int pitch = min(26, (listBottom - listTop) / max(rows, 1));
+    const uint8_t countSize = pitch >= 18 ? 2 : 1;
+    for (int i = 0; i < tierCount; ++i) {
+      const int tier = tierList[i];
+      const int col = i / 5, row = i % 5;
+      const int x = col ? 170 : 8, y = listTop + row * pitch;
+      char range[16], count[16];
+      if (tier == 10 && maxLevel > 100) snprintf(range, sizeof(range), "T10 L91+");
+      else snprintf(range, sizeof(range), "T%d L%d-%d", tier, (tier - 1) * 10 + 1, tier * 10);
+      snprintf(count, sizeof(count), "%ld", static_cast<long>(tierCountAt(tier)));
+      textAt(x, y + (countSize == 2 ? 4 : 0), range, 1, tierColor(tier));
+      textAt(x + 140 - textWidth(count, countSize), y, count, countSize, tierColor(tier));
+    }
+    if (tierCount > 5) gfx->drawFastVLine(kWidth / 2, listTop - 1, rows * pitch - 2, GREY);
   }
-  for (int i = 0; i < tierCount; ++i) {
-    const int tier = tierList[i];
-    const int col = i / 5, row = i % 5;
-    // Each column: label at x, count right-aligned at x + 140; a divider
-    // keeps the left column's counts apart from the right column's labels.
-    const int x = col ? 170 : 8, y = 110 + row * 26;
-    char range[16], count[16];
-    if (tier == 10 && maxLevel > 100) snprintf(range, sizeof(range), "T10 L91+");
-    else snprintf(range, sizeof(range), "T%d L%d-%d", tier, (tier - 1) * 10 + 1, tier * 10);
-    snprintf(count, sizeof(count), "%ld", static_cast<long>(tierCountAt(tier)));
-    textAt(x, y + 4, range, 1, tierColor(tier));
-    textAt(x + 140 - textWidth(count, 2), y, count, 2, tierColor(tier));
-  }
-  if (tierCount > 5) gfx->drawFastVLine(kWidth / 2, 108, 126, GREY);
+  if (hasLoss) drawLossPanel(loss, lossTint, lossTop);
 }
 
 void drawCardScreen() {
@@ -743,6 +776,20 @@ void drawCardScreen() {
   drawButton(kCardButtonX[1], kCardButtonY, kCardButtonW, kCardButtonH, "SETTINGS");
 }
 
+constexpr uint16_t BLE_PINK = 0xFA36, GOLD = 0xFEA0;
+
+// One stat card: dark panel, colored edge bar, grey label, large value.
+void drawStatCard(int x, int y, int w, int h, const char* label, int32_t value, uint16_t color) {
+  gfx->fillRoundRect(x, y, w, h, 6, PANEL);
+  gfx->fillRoundRect(x, y, 5, h, 2, color);
+  textAt(x + 12, y + 6, label, 1, GREY);
+  char number[20];
+  if (value < 0) snprintf(number, sizeof(number), "--");
+  else formatCount(static_cast<uint32_t>(value), number);
+  const uint8_t size = fitSize(number, w - 20, 3);
+  textAt(x + 12, y + h - 8 * size - 6, number, size, color);
+}
+
 void drawTeamScreen() {
   drawPageHeader("GANG");
   if (teamScreen.noTeam) { textCentered(kWidth / 2, 110, "NO GANG FOUND", 2, YELLOW_AP); return; }
@@ -750,26 +797,63 @@ void drawTeamScreen() {
     textCentered(kWidth / 2, 110, teamScreen.failed ? "GANG UNAVAILABLE" : "NO CACHED GANG", 2, GREY);
     return;
   }
-  const wdg::GangNameLayout layout = wdg::layoutGangName(teamScreen.name, 25, 51);
+  const uint16_t gangColor = teamScreen.teamColor;
+
+  // Banner in the gang's color: name and member count left, rank badge right.
+  constexpr int bannerY = 40, bannerH = 58, badgeW = 78;
+  gfx->fillRoundRect(4, bannerY, kWidth - 8, bannerH, 8, dimColor(gangColor, 30));
+  gfx->drawRoundRect(4, bannerY, kWidth - 8, bannerH, 8, gangColor);
+  gfx->fillRoundRect(4, bannerY, 7, bannerH, 3, gangColor);
+  const int nameW = kWidth - 8 - badgeW - 22;
+  const wdg::GangNameLayout layout =
+      wdg::layoutGangName(teamScreen.name, nameW / 12, nameW / 6, nameW / 12);
   char line1[97] = {}, line2[97] = {};
   memcpy(line1, teamScreen.name, layout.line1Len);
   if (layout.twoLines()) memcpy(line2, teamScreen.name + layout.line2Start, layout.line2Len);
-  textCentered(kWidth / 2, 42, line1, layout.textSize, teamScreen.teamColor);
-  if (line2[0]) textCentered(kWidth / 2, 42 + layout.textSize * 8 + 3, line2,
-                             layout.textSize, teamScreen.teamColor);
-  struct Row { const char* label; int32_t value; uint16_t color; };
-  const Row rows[6] = {{"RANK", teamScreen.rank, YELLOW_AP},
-                       {"MEMBERS", static_cast<int32_t>(teamScreen.memberCount), CYAN_AP},
-                       {"WI-FI", teamScreen.wifi, CYAN_AP}, {"BLE", teamScreen.ble, CYAN_AP},
-                       {"TOTAL", teamScreen.total, CYAN_AP}, {"CREDITS", teamScreen.credits, CYAN_AP}};
-  for (int i = 0; i < 6; ++i) {
-    const int col = i % 2, row = i / 2;
-    const int x = 10 + col * 156, y = 92 + row * 48;
-    char number[20];
-    if (rows[i].value < 0) snprintf(number, sizeof(number), "--");
-    else snprintf(number, sizeof(number), "%ld", static_cast<long>(rows[i].value));
-    textAt(x, y, rows[i].label, 1, GREY);
-    textAt(x, y + 12, number, fitSize(number, 146, 2), rows[i].color);
+  const int lineH = layout.textSize * 8 + 3;
+  const int nameH = (line2[0] ? 2 : 1) * lineH + 11;
+  int y = bannerY + (bannerH - nameH) / 2;
+  textAt(18, y, line1, layout.textSize, WHITE);
+  if (line2[0]) textAt(18, y + lineH, line2, layout.textSize, WHITE);
+  y += (line2[0] ? 2 : 1) * lineH + 1;
+  char members[24];
+  snprintf(members, sizeof(members), "%lu MEMBER%s", static_cast<unsigned long>(teamScreen.memberCount),
+           teamScreen.memberCount == 1 ? "" : "S");
+  textAt(18, y, members, 1, dimColor(WHITE, 75));
+
+  const int badgeX = kWidth - 8 - badgeW;
+  gfx->fillRoundRect(badgeX, bannerY + 6, badgeW, bannerH - 12, 6, BG);
+  gfx->drawRoundRect(badgeX, bannerY + 6, badgeW, bannerH - 12, 6, GOLD);
+  textCentered(badgeX + badgeW / 2, bannerY + 11, "RANK", 1, GOLD);
+  char rank[12];
+  if (teamScreen.rank < 0) snprintf(rank, sizeof(rank), "--");
+  else snprintf(rank, sizeof(rank), "#%ld", static_cast<long>(teamScreen.rank));
+  const uint8_t rankSize = fitSize(rank, badgeW - 8, 3);
+  textCentered(badgeX + badgeW / 2, bannerY + 22 + (24 - 8 * rankSize) / 2, rank, rankSize, YELLOW_AP);
+
+  // Four stat cards, each in its own color.
+  constexpr int cardW = 154, cardH = 44;
+  drawStatCard(4, 104, cardW, cardH, "WI-FI", teamScreen.wifi, CYAN_AP);
+  drawStatCard(kWidth - 4 - cardW, 104, cardW, cardH, "BLE", teamScreen.ble, BLE_PINK);
+  drawStatCard(4, 152, cardW, cardH, "TOTAL", teamScreen.total, WHITE);
+  drawStatCard(kWidth - 4 - cardW, 152, cardW, cardH, "CREDITS", teamScreen.credits, GOLD);
+
+  // Wi-Fi / BLE share of the gang's finds.
+  if (teamScreen.wifi >= 0 && teamScreen.ble >= 0 && teamScreen.wifi + teamScreen.ble > 0) {
+    const int64_t sum = static_cast<int64_t>(teamScreen.wifi) + teamScreen.ble;
+    const int wifiPct = static_cast<int>((static_cast<int64_t>(teamScreen.wifi) * 100 + sum / 2) / sum);
+    char left[16], right[16];
+    snprintf(left, sizeof(left), "WI-FI %d%%", wifiPct);
+    snprintf(right, sizeof(right), "BLE %d%%", 100 - wifiPct);
+    textAt(8, 204, left, 1, CYAN_AP);
+    textAt(kWidth - 8 - textWidth(right, 1), 204, right, 1, BLE_PINK);
+    constexpr int barX = 8, barY = 216, barH = 16;
+    const int barW = kWidth - 16;
+    const int split = static_cast<int>(static_cast<int64_t>(barW) * teamScreen.wifi / sum);
+    gfx->fillRoundRect(barX, barY, barW, barH, 5, BLE_PINK);
+    if (split > 0) gfx->fillRoundRect(barX, barY, max(split, 10), barH, 5, CYAN_AP);
+    if (split > 5 && split < barW - 5) gfx->fillRect(barX + split - 5, barY, 5, barH, CYAN_AP);
+    if (split > 0 && split < barW) gfx->drawFastVLine(barX + split, barY, barH, BG);
   }
 }
 
@@ -1048,12 +1132,6 @@ void cyd::drawTouchCalibrationTarget(int x, int y, int step, int total) {
   gfx->drawFastHLine(x - 12, y, 25, YELLOW_AP);
   gfx->drawFastVLine(x, y - 12, 25, YELLOW_AP);
   gfx->drawCircle(x, y, 6, YELLOW_AP);
-}
-
-bool cyd::detailHasLoss() {
-  int32_t north = 0, east = 0;
-  wdg::LossDetail loss;
-  return inspectedSector(north, east) && lossDetailAt(north, east, loss);
 }
 
 int sectorIndexForGridPosition(int slot) { return slot >= 0 && slot < 9 ? slot : 4; }
