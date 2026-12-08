@@ -42,10 +42,72 @@ void test_rejects_malformed_and_keeps_previous() {
   TEST_ASSERT_EQUAL(1, w.levelAt(1, 2));
 }
 
+void test_parses_loss_detail() {
+  wdg::LossDetail d;
+  TEST_ASSERT_TRUE(wdg::parseLossDetail(
+      "LOSSD,1963,-3825,L,61,3,420,63488,7200,RED BARON,BLUE CREW", d));
+  TEST_ASSERT_EQUAL_INT32(1963, d.north);
+  TEST_ASSERT_EQUAL_INT32(-3825, d.east);
+  TEST_ASSERT_TRUE(d.lost);
+  TEST_ASSERT_EQUAL_INT32(61, d.apsLost);
+  TEST_ASSERT_EQUAL_INT32(3, d.flips);
+  TEST_ASSERT_EQUAL_INT32(420, d.ownerAps);
+  TEST_ASSERT_EQUAL_INT32(63488, d.attackerColor);
+  TEST_ASSERT_EQUAL_INT32(7200, d.ageSeconds);
+  TEST_ASSERT_EQUAL_STRING("RED BARON", d.owner);
+  TEST_ASSERT_EQUAL_STRING("BLUE CREW", d.attacker);
+
+  wdg::LossDetail s;
+  TEST_ASSERT_TRUE(wdg::parseLossDetail("LOSSD,-5,7,S,12,1,99,-,-,OURS,", s));
+  TEST_ASSERT_FALSE(s.lost);
+  TEST_ASSERT_EQUAL_INT32(-1, s.attackerColor);
+  TEST_ASSERT_EQUAL_INT32(-1, s.ageSeconds);
+  TEST_ASSERT_EQUAL_STRING("", s.attacker);
+}
+
+void test_rejects_malformed_loss_detail() {
+  wdg::LossDetail d;
+  d.apsLost = 77;
+  TEST_ASSERT_FALSE(wdg::parseLossDetail("LOSSD,1,2,X,1,1,1,-,-,A,B", d));          // status
+  TEST_ASSERT_FALSE(wdg::parseLossDetail("LOSSD,1,2,L,1,1,1,-,-,A", d));            // field missing
+  TEST_ASSERT_FALSE(wdg::parseLossDetail("LOSSD,1,2,L,1,1,1,-,-,A,B,C", d));        // comma in a name
+  TEST_ASSERT_FALSE(wdg::parseLossDetail("LOSSD,1,2,L,-1,1,1,-,-,A,B", d));         // negative AP
+  TEST_ASSERT_FALSE(wdg::parseLossDetail("LOSSD,1,2,L,1,1,1,70000,-,A,B", d));      // color
+  TEST_ASSERT_FALSE(wdg::parseLossDetail("LOSSD,1,2,L,1,1,1,-,-,,B", d));           // no owner
+  TEST_ASSERT_FALSE(wdg::parseLossDetail(
+      "LOSSD,1,2,L,1,1,1,-,-,ABCDEFGHIJKLMNOPQRSTUVWXY,B", d));                      // 25 chars
+  TEST_ASSERT_EQUAL_INT32(77, d.apsLost);
+}
+
+void test_detail_table_replaces_and_ages() {
+  wdg::LossDetailTable table;
+  wdg::LossDetail d;
+  TEST_ASSERT_TRUE(wdg::parseLossDetail("LOSSD,10,20,L,61,3,420,-,60,A,B", d));
+  TEST_ASSERT_TRUE(table.put(d, 1000));
+  d.apsLost = 99;
+  TEST_ASSERT_TRUE(table.put(d, 1000));  // same sector: replaced
+  wdg::LossDetail found;
+  TEST_ASSERT_TRUE(table.find(10, 20, 31000, found));
+  TEST_ASSERT_EQUAL_INT32(99, found.apsLost);
+  TEST_ASSERT_EQUAL_INT32(90, found.ageSeconds);  // 60 s + 30 s since arrival
+  TEST_ASSERT_FALSE(table.find(10, 21, 31000, found));
+  for (int i = 0; i < wdg::kLossWindowCells - 1; ++i) {
+    d.east = 100 + i;
+    TEST_ASSERT_TRUE(table.put(d, 0));
+  }
+  d.east = 999;
+  TEST_ASSERT_FALSE(table.put(d, 0));  // 25 sectors at most
+  table.clear();
+  TEST_ASSERT_FALSE(table.find(10, 20, 0, found));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_parses_window_and_maps_corners);
   RUN_TEST(test_outside_window_is_zero);
   RUN_TEST(test_rejects_malformed_and_keeps_previous);
+  RUN_TEST(test_parses_loss_detail);
+  RUN_TEST(test_rejects_malformed_loss_detail);
+  RUN_TEST(test_detail_table_replaces_and_ages);
   return UNITY_END();
 }

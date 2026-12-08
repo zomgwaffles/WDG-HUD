@@ -1232,8 +1232,8 @@ class DrivingSessionService : Service() {
                         !geoQueue.active && !pendingWrite) {
                         if (lossSync.shouldProbe) {
                             if (send(LossSync.QUERY)) lossSync.probeSent(now())
-                        } else lossSync.next(desiredWatchCenter, MyLossesRefresh.losses)?.let { packet ->
-                            if (send(packet)) lossSync.sent(packet, now())
+                        } else lossSync.next(desiredWatchCenter, MyLossesRefresh.losses)?.let { pending ->
+                            if (send(pending.packet)) lossSync.sent(pending, now())
                         }
                     }
                     sendClockIfDue() // also works if GPS is unavailable

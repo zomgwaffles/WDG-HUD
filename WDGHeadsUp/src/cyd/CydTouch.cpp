@@ -191,7 +191,12 @@ bool handleTap(Navigation& nav, int x, int y) {
       return true;
     }
     case SCREEN_DETAIL:
-      backToGrid(nav);  // any tap returns to the grid it came from
+      // LOSS / TIERS flips the page; any other tap returns to the grid.
+      if (x >= kLossButtonX - 8 && x < kBackX - 4 && y < kBackH + 12 && detailHasLoss()) {
+        nav.detailPage = nav.detailPage == 1 ? 0 : 1;
+        return true;
+      }
+      backToGrid(nav);
       return true;
     case SCREEN_CARD:
       if (backTapped(x, y)) { backToGrid(nav); return true; }

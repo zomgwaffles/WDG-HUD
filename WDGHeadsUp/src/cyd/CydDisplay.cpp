@@ -294,14 +294,36 @@ uint16_t lossColor(uint8_t level) {
     default: return 0;
   }
 }
-// Down-pointing triangle in the tile's bottom-left corner, clear of the
-// centered totals and tier lines.
+// Down-pointing triangle where the phone's watch view puts it: top-left on
+// the 3x3 (above the total), bottom-right on the 5x5.
 void drawLossMarker(int x, int y, int tileSize, uint8_t level) {
   if (!level) return;
-  const int w = tileSize > 60 ? 11 : 9, h = tileSize > 60 ? 9 : 7;
-  const int left = x + 4, top = y + tileSize - h - 3;
+  const bool big = tileSize > 60;
+  const int w = big ? 9 : 7, h = big ? 7 : 6;
+  const int left = big ? x + 3 : x + tileSize - w - 3;
+  const int top = big ? y + 3 : y + tileSize - h - 3;
   gfx->fillTriangle(left, top, left + w - 1, top, left + (w - 1) / 2, top + h - 1,
                     lossColor(level));
+}
+
+// The sector Sector Intel is showing, as an absolute sector id.
+bool inspectedSector(int32_t& north, int32_t& east) {
+  if (!activeNavigation || !geoCacheCurrentCenter(north, east)) return false;
+  const bool from5x5 = activeNavigation->detailFrom5x5;
+  const int slot = from5x5 ? activeNavigation->selectedSector5x5 : activeNavigation->selectedSector;
+  const int side = from5x5 ? 5 : 3, half = side / 2;
+  if (slot < 0 || slot >= side * side) return false;
+  north += half - slot / side;
+  east += slot % side - half;
+  return true;
+}
+
+// "2H AGO", as the phone shows it.
+void lossAgeLabel(int32_t seconds, char* out, size_t cap) {
+  if (seconds < 60) snprintf(out, cap, "%ldS AGO", static_cast<long>(seconds));
+  else if (seconds < 3600) snprintf(out, cap, "%ldM AGO", static_cast<long>(seconds / 60));
+  else if (seconds < 86400) snprintf(out, cap, "%ldH AGO", static_cast<long>(seconds / 3600));
+  else snprintf(out, cap, "%ldD AGO", static_cast<long>(seconds / 86400));
 }
 
 int tile3X(int slot) { return kGrid3Origin + (slot % 3) * kGrid3Pitch; }
@@ -551,8 +573,49 @@ void draw5x5Screen() {
   last5x5Viewport = viewportDisplayActive();
 }
 
+// Sector Intel's second page: the phone's MY LOSSES panel for this sector.
+void drawLossPage(const wdg::LossDetail& loss, uint16_t color) {
+  char line[64];
+  snprintf(line, sizeof(line), "%s // -%ld AP", loss.lost ? "LOST" : "SKIRMISH",
+           static_cast<long>(loss.apsLost));
+  textAt(8, 48, line, fitSize(line, kWidth - 16, 3), color);
+  int y = 88;
+  if (loss.attacker[0]) {
+    const uint8_t size = fitSize(loss.attacker, kWidth - 16 - 36, 2);
+    textAt(8, y + (size == 2 ? 0 : 4), "BY", size == 2 ? 2 : 1, GREY);
+    textAt(8 + (size == 2 ? 36 : 18), y, loss.attacker, size,
+           loss.attackerColor >= 0 ? static_cast<uint16_t>(loss.attackerColor) : WHITE);
+    y += 30;
+  }
+  if (loss.lost) {
+    snprintf(line, sizeof(line), "NOW HELD BY %s (%ld AP)", loss.owner,
+             static_cast<long>(loss.ownerAps));
+    textAt(8, y, line, fitSize(line, kWidth - 16, 2), WHITE);
+    y += 30;
+  }
+  char age[16] = {};
+  if (loss.ageSeconds >= 0) lossAgeLabel(loss.ageSeconds, age, sizeof(age));
+  snprintf(line, sizeof(line), "%ld FLIP%s%s%s", static_cast<long>(loss.flips),
+           loss.flips == 1 ? "" : "S", age[0] ? "  -  LAST " : "", age);
+  textAt(8, y, line, fitSize(line, kWidth - 16, 2), GREY);
+  gfx->drawRoundRect(2, 40, kWidth - 4, y + 26 - 40, 6, color);
+}
+
 void drawDetailScreen() {
   drawPageHeader("SECTOR INTEL");
+  // H8.40: the sector's WDGWars losses, one tap away as on the phone.
+  int32_t lossNorth = 0, lossEast = 0;
+  wdg::LossDetail loss;
+  if (inspectedSector(lossNorth, lossEast) && lossDetailAt(lossNorth, lossEast, loss)) {
+    const uint8_t level = lossLevelAt(lossNorth, lossEast);
+    const uint16_t color = level ? lossColor(level) : GREY;
+    const bool lossPage = activeNavigation->detailPage == 1;
+    gfx->fillRoundRect(kLossButtonX, kBackY, kLossButtonW, kBackH, 6, color);
+    gfx->fillRoundRect(kLossButtonX + 2, kBackY + 2, kLossButtonW - 4, kBackH - 4, 5, BG);
+    textCentered(kLossButtonX + kLossButtonW / 2, kBackY + 6, lossPage ? "TIERS" : "LOSS", 2,
+                 color);
+    if (lossPage) { drawLossPage(loss, color); return; }
+  }
   const bool from5x5 = activeNavigation && activeNavigation->detailFrom5x5;
   if (viewportDisplayActive() && !from5x5) {
     textCentered(kWidth / 2, 100, "TIER DATA NOT LOADED", 2, YELLOW_AP);
@@ -985,6 +1048,12 @@ void cyd::drawTouchCalibrationTarget(int x, int y, int step, int total) {
   gfx->drawFastHLine(x - 12, y, 25, YELLOW_AP);
   gfx->drawFastVLine(x, y - 12, 25, YELLOW_AP);
   gfx->drawCircle(x, y, 6, YELLOW_AP);
+}
+
+bool cyd::detailHasLoss() {
+  int32_t north = 0, east = 0;
+  wdg::LossDetail loss;
+  return inspectedSector(north, east) && lossDetailAt(north, east, loss);
 }
 
 int sectorIndexForGridPosition(int slot) { return slot >= 0 && slot < 9 ? slot : 4; }

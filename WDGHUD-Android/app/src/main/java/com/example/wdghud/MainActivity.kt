@@ -410,8 +410,8 @@ class MainActivity : ComponentActivity() {
                 if (!geoPackets.active && !writePending) {
                     if (lossSync.shouldProbe) {
                         if (writeCommand(LossSync.QUERY)) lossSync.probeSent(clock)
-                    } else lossSync.next(desiredWatchCenter, MyLossesRefresh.losses)?.let { packet ->
-                        if (writeCommand(packet)) lossSync.sent(packet, clock)
+                    } else lossSync.next(desiredWatchCenter, MyLossesRefresh.losses)?.let { pending ->
+                        if (writeCommand(pending.packet)) lossSync.sent(pending, clock)
                     }
                 }
             }

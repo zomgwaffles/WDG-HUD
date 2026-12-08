@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include "ViewportTransaction.h"
+#include "LossWindow.h"
 void initializeBle();
 void pollBle();
 // G5A42: BOOT (GPIO0) short press restarts advertising ONLY if disconnected.
@@ -39,3 +40,5 @@ void notifyStaleIntervalChanged(uint16_t minutes);
 // 2 yellow, 3 orange, 4 red for an absolute sector; true once per new window.
 bool consumeLossUpdate();
 uint8_t lossLevelAt(int32_t north, int32_t east);
+// The sector's loss detail for Sector Intel; false when the phone sent none.
+bool lossDetailAt(int32_t north, int32_t east, wdg::LossDetail& out);

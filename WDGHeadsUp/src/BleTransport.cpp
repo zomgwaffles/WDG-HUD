@@ -40,6 +40,7 @@ namespace {
 // loop, so both sides copy the small window under a spinlock.
 portMUX_TYPE lossLock = portMUX_INITIALIZER_UNLOCKED;
 wdg::LossWindow lossWindow;
+wdg::LossDetailTable lossDetails;
 volatile bool lossDirty = false;
 constexpr const char* SERVICE_UUID = "e4c1a100-7c0d-4f91-a2d4-7a50a9d1b001";
 constexpr const char* COMMAND_UUID = "e4c1a101-7c0d-4f91-a2d4-7a50a9d1b001";
@@ -310,11 +311,24 @@ class CommandCallbacks : public NimBLECharacteristicCallbacks {
       if (wdg::parseLossWindow(command.c_str(), parsed)) {
         portENTER_CRITICAL(&lossLock);
         lossWindow = parsed;
+        lossDetails.clear();  // the phone sends this window's details next
         portEXIT_CRITICAL(&lossLock);
         lossDirty = true;
         response->setValue("LOSS:OK");
       } else {
         response->setValue("LOSS:INVALID");
+      }
+    } else if (command.compare(0, 6, "LOSSD,") == 0) {
+      wdg::LossDetail parsed;
+      if (wdg::parseLossDetail(command.c_str(), parsed)) {
+        const uint32_t now = millis();
+        portENTER_CRITICAL(&lossLock);
+        const bool stored = lossDetails.put(parsed, now);
+        portEXIT_CRITICAL(&lossLock);
+        lossDirty = true;
+        response->setValue(stored ? "LOSSD:OK" : "LOSSD:FULL");
+      } else {
+        response->setValue("LOSSD:INVALID");
       }
     } else if (command.compare(0, 6, "OWNER,") == 0) {
       if (command.size() != 38 || !ownerQueue) {
@@ -1277,6 +1291,13 @@ uint8_t lossLevelAt(int32_t north, int32_t east) {
   const uint8_t level = lossWindow.levelAt(north, east);
   portEXIT_CRITICAL(&lossLock);
   return level;
+}
+bool lossDetailAt(int32_t north, int32_t east, wdg::LossDetail& out) {
+  const uint32_t now = millis();
+  portENTER_CRITICAL(&lossLock);
+  const bool found = lossDetails.find(north, east, now, out);
+  portEXIT_CRITICAL(&lossLock);
+  return found;
 }
 
 // G4C3: restored geographic cache updates and atomic redraws, independent of AP tiers.
