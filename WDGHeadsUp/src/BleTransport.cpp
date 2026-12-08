@@ -616,7 +616,13 @@ void initializeBle() {
 
   NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
   advertising->addServiceUUID(SERVICE_UUID);
-  advertising->setName(WDG_BLE_NAME);
+#ifdef WDG_BOARD_CYD
+  // "WDG HUD CYD" plus the 128-bit service UUID exceeds the 31-byte
+  // advertisement, so the name is sent in the scan response instead
+  // (phones request it while scanning). The watch's shorter name fits as is.
+  advertising->enableScanResponse(true);
+#endif
+  if (!advertising->setName(WDG_BLE_NAME)) Serial.println("BLE advertised name did not fit");
   advertising->start();
 }
 
