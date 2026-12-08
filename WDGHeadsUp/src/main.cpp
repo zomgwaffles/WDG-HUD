@@ -117,7 +117,10 @@ void setup() {
 }
 
 void loop() {
+#ifndef WDG_BOARD_CYD
+    // The CYD runs on USB power with no battery: its screen stays on.
     updateScreenSleep();
+#endif
     if (!pairingOverlayVisible && !screenSleep.asleep() && !swallowTouchUntilRelease) {
         handleSerialNavigation();
         pollTouch(navigation);
