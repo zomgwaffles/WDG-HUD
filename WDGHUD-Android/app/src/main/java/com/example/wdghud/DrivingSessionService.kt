@@ -127,6 +127,7 @@ class DrivingSessionService : Service() {
     private var geoCacheSupported = false
     private val geoQueue = WatchGeoQueue()
     private val geoPack = GeoPackProbe()
+    private val lossSync = LossSync()
     private val geoRetry = RecoveryBackoff(listOf(5_000L, 15_000L, 30_000L, 60_000L))
     private var desiredWatchCenter: SectorId? = null
     private val offlineSectorTracker = OfflineSectorTracker()
@@ -937,6 +938,7 @@ class DrivingSessionService : Service() {
                 lastCenterMiss = null
                 geoQueue.resetRemoteState()
                 geoPack.reset()
+                lossSync.reset()
                 capsSinceMs = now()
                 capsProbeAtMs = capsSinceMs + 500L
                 lastClockSyncSentAt = 0L  // new GATT connection
@@ -1032,6 +1034,10 @@ class DrivingSessionService : Service() {
         if (geoPack.onResponse(message)) {
             log("H7.5 GEOPACK ${geoPack.state}")
             geoWarmPending = true
+            return
+        }
+        if (lossSync.onResponse(message)) {
+            log("H8.39 LOSS ${lossSync.state} $message")
             return
         }
         StaleIntervalSettings.applyWatchMessage(this, message)?.let { minutes ->
@@ -1220,6 +1226,16 @@ class DrivingSessionService : Service() {
                         log("Geo packet timeout; retry cached records")
                     }
                     if (geoWarmPending && !geoQueue.active && !inProgress) warmFromCachedDetails()
+                    // H8.39: loss markers for a HUD that draws them (CYD).
+                    lossSync.tick(now())
+                    if (watchCapsState != "UNKNOWN" && watchCapsState != "PROBING" &&
+                        !geoQueue.active && !pendingWrite) {
+                        if (lossSync.shouldProbe) {
+                            if (send(LossSync.QUERY)) lossSync.probeSent(now())
+                        } else lossSync.next(desiredWatchCenter, MyLossesRefresh.losses)?.let { packet ->
+                            if (send(packet)) lossSync.sent(packet, now())
+                        }
+                    }
                     sendClockIfDue() // also works if GPS is unavailable
                     sendGps()
                     // Revisit a failed sector transition earlier, but only when
@@ -1682,6 +1698,7 @@ class DrivingSessionService : Service() {
                 stopBackgroundLookahead()
                 saveSharedCache()
                 activityVisible = true
+                lossSync.handover()
                 abort("Activity resumed")
                 disconnectBle()
                 notifyStatus("App visible · app controls watch")
@@ -1691,6 +1708,7 @@ class DrivingSessionService : Service() {
                 log("G5A42 HISTORY_TOTAL=${SectorCacheStore.count(this)} persisted AP sectors")
                 territoryForCache = TerritoryCacheStore.load(this)
                 activityVisible = false
+                lossSync.handover()
                 latest = null
                 desiredWatchCenter = null
                 if (active) startGps()
@@ -1768,6 +1786,7 @@ class DrivingSessionService : Service() {
         lastCenterMiss = null
         geoQueue.resetRemoteState()
         geoPack.reset()
+        lossSync.reset()
         geoRetry.succeed() // new link retries from saved, validated sector data
         if (inProgress) abort("BLE disconnected")
     }

@@ -239,6 +239,7 @@ class MainActivity : ComponentActivity() {
     private var geoCacheSupported = false
     private val geoPackets = WatchGeoQueue()
     private val geoPack = GeoPackProbe()
+    private val lossSync = LossSync()
     private val geoRetry = RecoveryBackoff(listOf(5_000L, 15_000L, 30_000L, 60_000L))
     private var desiredWatchCenter: SectorId? = null
     private val offlineSectorTracker = OfflineSectorTracker()
@@ -403,6 +404,15 @@ class MainActivity : ComponentActivity() {
                     lastAcknowledgedCenter = null
                     geoRetry.succeed()
                     Log.i("WDGHUD_RECOVERY", "Watch refill acknowledged; retry CENTER")
+                }
+                // H8.39: loss markers for a HUD that draws them (CYD), after the cache refill.
+                lossSync.tick(clock)
+                if (!geoPackets.active && !writePending) {
+                    if (lossSync.shouldProbe) {
+                        if (writeCommand(LossSync.QUERY)) lossSync.probeSent(clock)
+                    } else lossSync.next(desiredWatchCenter, MyLossesRefresh.losses)?.let { packet ->
+                        if (writeCommand(packet)) lossSync.sent(packet, clock)
+                    }
                 }
             }
             cellHandler.postDelayed(this, 120L)
@@ -1644,6 +1654,10 @@ class MainActivity : ComponentActivity() {
                 warmWatchCachePending = true
                 return@runOnUiThread
             }
+            if (lossSync.onResponse(message)) {
+                Log.i("WDGHUD_GEO", "H8.39 LOSS ${lossSync.state} $message")
+                return@runOnUiThread
+            }
             StaleIntervalSettings.applyWatchMessage(this@MainActivity, message)?.let { minutes ->
                 // Re-evaluate the current 25-sector window with the new age;
                 // retain cached records and their original successful timestamps.
@@ -1814,6 +1828,7 @@ class MainActivity : ComponentActivity() {
             geoCacheSupported = false
             geoPackets.resetRemoteState()
             geoPack.reset()
+            lossSync.reset()
             geoRetry.succeed() // next GATT session can refill from saved records
             awaitingCenter = null
             lastAcknowledgedCenter = null
@@ -2873,6 +2888,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         activityHasFocusForBle = true
+        lossSync.handover()
         if (ready && watchGatt != null)
             linkHealth.onReady(android.os.SystemClock.elapsedRealtime())
         loadSharedSectorCache()
@@ -2917,6 +2933,7 @@ class MainActivity : ComponentActivity() {
         fiveByFivePrefetch.cancel()
         // Must happen before disconnect: never let Activity auto-reconnect in background.
         activityHasFocusForBle = false
+        lossSync.handover()
         linkHealth.onDisconnected("Activity hidden; BLE handed to driving service")
         bleHealthText = linkHealth.diagnostic(android.os.SystemClock.elapsedRealtime())
         saveSharedSectorCache()

@@ -18,6 +18,7 @@
 #include "LastGoodStore.h"
 #include "GeoSectorCache.h"
 #include "GeoPackedLevels.h"
+#include "LossWindow.h"
 #include "Display.h"
 #include "ViewportTransaction.h"
 #include <limits>
@@ -35,6 +36,11 @@ int liveTierCounts[9][MAX_HARDNESS_TIERS + 1] = {};
 int liveRawLevels[9][256] = {};
 
 namespace {
+// WDGWars my-losses markers: written by the NimBLE callback, read on the main
+// loop, so both sides copy the small window under a spinlock.
+portMUX_TYPE lossLock = portMUX_INITIALIZER_UNLOCKED;
+wdg::LossWindow lossWindow;
+volatile bool lossDirty = false;
 constexpr const char* SERVICE_UUID = "e4c1a100-7c0d-4f91-a2d4-7a50a9d1b001";
 constexpr const char* COMMAND_UUID = "e4c1a101-7c0d-4f91-a2d4-7a50a9d1b001";
 constexpr const char* RESPONSE_UUID = "e4c1a102-7c0d-4f91-a2d4-7a50a9d1b001";
@@ -292,6 +298,24 @@ class CommandCallbacks : public NimBLECharacteristicCallbacks {
       // match exactly stays unchanged. Older firmware answers
       // ERR:UNKNOWN_COMMAND and the phone keeps one K,R per level.
       response->setValue(wdg::kGeoPackReply);
+    } else if (command == wdg::kLossQuery) {
+#ifdef WDG_BOARD_CYD
+      // Only a HUD that draws the markers asks the phone to send them.
+      response->setValue(wdg::kLossReply);
+#else
+      response->setValue("ERR:UNKNOWN_COMMAND");
+#endif
+    } else if (command.compare(0, 5, "LOSS,") == 0) {
+      wdg::LossWindow parsed;
+      if (wdg::parseLossWindow(command.c_str(), parsed)) {
+        portENTER_CRITICAL(&lossLock);
+        lossWindow = parsed;
+        portEXIT_CRITICAL(&lossLock);
+        lossDirty = true;
+        response->setValue("LOSS:OK");
+      } else {
+        response->setValue("LOSS:INVALID");
+      }
     } else if (command.compare(0, 6, "OWNER,") == 0) {
       if (command.size() != 38 || !ownerQueue) {
         response->setValue("OWNER:INVALID");
@@ -1242,6 +1266,18 @@ bool getGpsHeadingUpdate(float& bearing, float& speedMph, uint32_t& serial) {
 
 // Read on Arduino's drawing loop. Writing this value never modifies a sector.
 int getScanProgress() { return lastScanProgress; }
+
+bool consumeLossUpdate() {
+  const bool changed = lossDirty;
+  lossDirty = false;
+  return changed;
+}
+uint8_t lossLevelAt(int32_t north, int32_t east) {
+  portENTER_CRITICAL(&lossLock);
+  const uint8_t level = lossWindow.levelAt(north, east);
+  portEXIT_CRITICAL(&lossLock);
+  return level;
+}
 
 // G4C3: restored geographic cache updates and atomic redraws, independent of AP tiers.
 bool consumeViewportUpdate() {

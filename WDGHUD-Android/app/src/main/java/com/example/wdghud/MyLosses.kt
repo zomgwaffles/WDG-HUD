@@ -52,12 +52,24 @@ internal object MyLosses {
         else -> null
     }
 
+    /**
+     * Grid marker level for [apsLost]: 0 none (under 25 AP), 1 grey, 2 yellow,
+     * 3 orange, 4 red. The HUD (LOSS packet) receives this level, not a color.
+     */
+    fun level(apsLost: Long): Int = when {
+        apsLost >= 500 -> 4
+        apsLost >= 100 -> 3
+        apsLost >= 50 -> 2
+        apsLost >= 25 -> 1
+        else -> 0
+    }
+
     /** Grid marker color for [apsLost]; null (no marker) under 25 AP. Sector Intel always shows the loss. */
-    fun marker565(apsLost: Long): Int? = when {
-        apsLost >= 500 -> SEVERE_565
-        apsLost >= 100 -> HEAVY_565
-        apsLost >= 50 -> MODERATE_565
-        apsLost >= 25 -> LIGHT_565
+    fun marker565(apsLost: Long): Int? = when (level(apsLost)) {
+        4 -> SEVERE_565
+        3 -> HEAVY_565
+        2 -> MODERATE_565
+        1 -> LIGHT_565
         else -> null
     }
 

@@ -34,3 +34,8 @@ const wdg::ViewportSnapshot& currentViewport();
 
 // G5A45.4: watch -> Android authenticated BLE settings sync.
 void notifyStaleIntervalChanged(uint16_t minutes);
+
+// WDGWars my-losses markers (see LossWindow.h): level 0 none, 1 grey,
+// 2 yellow, 3 orange, 4 red for an absolute sector; true once per new window.
+bool consumeLossUpdate();
+uint8_t lossLevelAt(int32_t north, int32_t east);

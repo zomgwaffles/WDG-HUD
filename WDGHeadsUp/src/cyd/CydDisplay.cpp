@@ -276,6 +276,34 @@ void unknownTile(int x, int y, int size) {
   if (size > 60) textCentered(x + size / 2, y + size - 18, "UNKNOWN", 1, YELLOW_AP);
 }
 
+// WDGWars my-losses marker for a grid slot (0 none .. 4 red), looked up by
+// the slot's absolute sector around the cache's current GPS center.
+uint8_t lossLevelForSlot(int slot, int side) {
+  int32_t north = 0, east = 0;
+  if (!geoCacheCurrentCenter(north, east)) return 0;
+  const int half = side / 2;
+  return lossLevelAt(north + half - slot / side, east + slot % side - half);
+}
+uint16_t lossColor(uint8_t level) {
+  // Same colors as the phone HUD: grey 25+, yellow 50+, orange 100+, red 500+.
+  switch (level) {
+    case 1: return GREY;
+    case 2: return YELLOW_AP;
+    case 3: return ORANGE_AP;
+    case 4: return RED_AP;
+    default: return 0;
+  }
+}
+// Down-pointing triangle in the tile's bottom-left corner, clear of the
+// centered totals and tier lines.
+void drawLossMarker(int x, int y, int tileSize, uint8_t level) {
+  if (!level) return;
+  const int w = tileSize > 60 ? 11 : 9, h = tileSize > 60 ? 9 : 7;
+  const int left = x + 4, top = y + tileSize - h - 3;
+  gfx->fillTriangle(left, top, left + w - 1, top, left + (w - 1) / 2, top + h - 1,
+                    lossColor(level));
+}
+
 int tile3X(int slot) { return kGrid3Origin + (slot % 3) * kGrid3Pitch; }
 int tile3Y(int slot) { return kGrid3Origin + (slot / 3) * kGrid3Pitch; }
 int tile5X(int slot) { return kGrid5Origin + (slot % 5) * kGrid5Pitch; }
@@ -320,6 +348,7 @@ void draw3x3Tile(int index) {
     snprintf(line, sizeof(line), "T%d:%d", tier, liveLevelCounts[index][slot]);
     textCentered(x + kGrid3Tile / 2, y + 33 + slot * 13, line, 1, tierColor(tier));
   }
+  drawLossMarker(x, y, kGrid3Tile, lossLevelForSlot(index, 3));
 }
 
 void draw5x5Tile(int slot) {
@@ -342,6 +371,7 @@ void draw5x5Tile(int slot) {
     textCentered(x + kGrid5Tile / 2, y + 28, "EMPTY", 1, GREY);
   }
   if (slot == 12) gfx->fillRect(x + kGrid5Tile / 2 - 5, y + kGrid5Tile - 5, 10, 2, CYAN_AP);
+  drawLossMarker(x, y, kGrid5Tile, lossLevelForSlot(slot, 5));
 }
 
 // Dirty-tile tracking, as on the watch: new cache records repaint only the
@@ -364,7 +394,7 @@ uint64_t fingerprint3x3(int slot) {
     h = mix(h, static_cast<uint32_t>(liveLevelNumbers[slot][r]));
     h = mix(h, static_cast<uint32_t>(liveLevelCounts[slot][r]));
   }
-  return h;
+  return mix(h, lossLevelForSlot(slot, 3));
 }
 uint64_t fingerprint5x5(int slot) {
   SectorData sector{};
@@ -375,7 +405,7 @@ uint64_t fingerprint5x5(int slot) {
   h = mix(h, static_cast<uint32_t>(sector.total));
   h = mix(h, sector.territoryColor);
   for (int tier = 1; tier <= 10; ++tier) h = mix(h, static_cast<uint32_t>(tiers[tier]));
-  return h;
+  return mix(h, lossLevelForSlot(slot, 5));
 }
 
 // ---------------------------------------------------------------- side panel

@@ -151,7 +151,8 @@ void loop() {
 
     // The BLE receiver validates and commits one complete snapshot at END.
     const bool committed = consumeSectorUpdate();
-    const bool cacheChanged = consumeGeoCacheScreenUpdate();
+    // New loss markers repaint only the tiles whose marker changed.
+    const bool cacheChanged = consumeGeoCacheScreenUpdate() | consumeLossUpdate();
     const bool viewportCommitted = consumeViewportUpdate();
     const bool stopped = consumeTickerStop();
     if (committed) {
