@@ -300,23 +300,25 @@ void draw3x3Tile(int index) {
   const SectorData& s = sectors3x3[index];
   tileFrame(x, y, kGrid3Tile, s.territoryColor);
 
-  // Hardest tier present: small square in the top-right corner, as on the watch.
+  // Hardest tier present: small square tucked into the top-right corner, as
+  // on the watch, clear of a centered five-digit total.
   int hardest = 0;
   for (int tier = 1; tier <= 10; ++tier)
     if (liveTierCounts[index][tier] > 0) hardest = tier;
-  if (hardest) gfx->fillRect(x + kGrid3Tile - 11, y + 5, 6, 6, tierColor(hardest));
+  if (hardest) gfx->fillRect(x + kGrid3Tile - 8, y + 3, 5, 5, tierColor(hardest));
 
+  // One size per line type so tiles read evenly: totals large (up to five
+  // digits fit), tier lines small.
   char total[20];
   snprintf(total, sizeof(total), "%d", s.total);
-  textCentered(x + kGrid3Tile / 2, y + 7, total, fitSize(total, kGrid3Tile - 22, 2), WHITE);
+  textCentered(x + kGrid3Tile / 2, y + 9, total, strlen(total) <= 5 ? 2 : 1, WHITE);
 
   for (int slot = 0; slot < 3; ++slot) {
     const int tier = liveLevelNumbers[index][slot];
     if (tier <= 0) continue;
     char line[24];
     snprintf(line, sizeof(line), "T%d:%d", tier, liveLevelCounts[index][slot]);
-    textCentered(x + kGrid3Tile / 2, y + 28 + slot * 15, line,
-                 fitSize(line, kGrid3Tile - 6, 2), tierColor(tier));
+    textCentered(x + kGrid3Tile / 2, y + 33 + slot * 13, line, 1, tierColor(tier));
   }
 }
 
@@ -331,7 +333,7 @@ void draw5x5Tile(int slot) {
     if (tiers[tier] > 0 && (dominant == 0 || tiers[tier] > tiers[dominant])) dominant = tier;
   char total[18];
   snprintf(total, sizeof(total), "%d", data.total);
-  textCentered(x + kGrid5Tile / 2, y + 10, total, fitSize(total, kGrid5Tile - 6, 2), WHITE);
+  textCentered(x + kGrid5Tile / 2, y + 12, total, 1, WHITE);  // one size: 5x5 fits 6 digits
   if (dominant) {
     char line[8];
     snprintf(line, sizeof(line), "T%d", dominant);
