@@ -31,10 +31,8 @@ constexpr int kSideButtonY[3] = {120, 160, 200};  // GRID toggle, OPER, SET
 // top-right corner.
 constexpr int kBackX = 250, kBackY = 2, kBackW = 68, kBackH = 28;
 
-// Operator page bottom row: GANG and SETTINGS.
-constexpr int kCardButtonY = 204, kCardButtonH = 34;
-constexpr int kCardButtonX[2] = {8, 164};
-constexpr int kCardButtonW = 148;
+// Operator page: the boxed gang name opens GANG.
+constexpr int kOperatorGangY = 82, kOperatorGangH = 42;
 
 // Settings page: three choice buttons per row.
 constexpr int kChoiceX[3] = {10, 113, 216};

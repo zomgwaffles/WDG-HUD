@@ -256,10 +256,10 @@ void drawButton(int x, int y, int w, int h, const char* label, bool selected = f
   textCentered(x + w / 2, y + (h - 8 * size) / 2, label, size, selected ? BG : WHITE);
 }
 
-void drawPageHeader(const char* title) {
+void drawPageHeader(const char* title, bool back = true) {
   gfx->fillScreen(BG);
   textAt(6, 6, title, 2, CYAN_AP);
-  drawButton(kBackX, kBackY, kBackW, kBackH, "BACK");
+  if (back) drawButton(kBackX, kBackY, kBackW, kBackH, "BACK");
   gfx->drawFastHLine(4, 34, kWidth - 8, GREY);
 }
 
@@ -727,12 +727,13 @@ void drawDetailScreen() {
 }
 
 void drawCardScreen() {
-  drawPageHeader("OPERATOR");
+  // H8.42: no buttons. The gang name opens GANG; any other tap goes to the grid.
+  drawPageHeader("OPERATOR", false);
   uint8_t h = 0, m = 0;
   char clockText[6];
   if (readClock(h, m)) {
     snprintf(clockText, sizeof(clockText), "%02u:%02u", h, m);
-    textAt(170, 10, clockText, 1, CYAN_AP);
+    textAt(kWidth - 8 - textWidth(clockText, 2), 6, clockText, 2, CYAN_AP);
   }
   if (strcmp(activityRank, "--") != 0 && activityRank[0])
     textCentered(kWidth / 2, 40, activityRank, 1, 0x7CD6);
@@ -745,7 +746,10 @@ void drawCardScreen() {
   char line1[97] = {}, line2[97] = {};
   memcpy(line1, gang, layout.line1Len);
   if (layout.twoLines()) memcpy(line2, gang + layout.line2Start, layout.line2Len);
-  const int gangY = layout.twoLines() ? 78 : 84;
+  // The gang name is the way into GANG, so it sits in an outlined box.
+  const int gangTextH = (line2[0] ? 2 : 1) * (layout.textSize * 8) + (line2[0] ? 3 : 0);
+  gfx->drawRoundRect(4, kOperatorGangY, kWidth - 8, kOperatorGangH, 6, dimColor(CYAN_AP, 45));
+  const int gangY = kOperatorGangY + (kOperatorGangH - gangTextH) / 2;
   textCentered(kWidth / 2, gangY, line1, layout.textSize, CYAN_AP);
   if (line2[0]) textCentered(kWidth / 2, gangY + layout.textSize * 8 + 3, line2,
                              layout.textSize, CYAN_AP);
@@ -753,7 +757,7 @@ void drawCardScreen() {
   const char* state = operatorProfile.valid ? "WDGWARS // SYNCED"
                     : operatorProfile.refreshing ? "UPDATING PROFILE"
                     : operatorProfile.failed ? "UPDATE UNAVAILABLE" : "AWAITING PROFILE";
-  textCentered(kWidth / 2, 119, state, 1,
+  textCentered(kWidth / 2, 130, state, 1,
                operatorProfile.failed && !operatorProfile.valid ? YELLOW_AP : GREY);
 
   char wifi[20], ble[20], total[20], badges[20];
@@ -766,14 +770,12 @@ void drawCardScreen() {
     strcpy(wifi, "--"); strcpy(ble, "--"); strcpy(total, "--"); strcpy(badges, "--");
   }
   struct Stat { const char* label; const char* value; uint16_t color; int cx; int y; };
-  const Stat stats[4] = {{"WI-FI", wifi, CYAN_AP, 80, 131}, {"BLE", ble, 0xFA36, 240, 131},
-                         {"TOTAL", total, WHITE, 80, 166}, {"BADGES", badges, GREEN_OK, 240, 166}};
+  const Stat stats[4] = {{"WI-FI", wifi, CYAN_AP, 80, 150}, {"BLE", ble, 0xFA36, 240, 150},
+                         {"TOTAL", total, WHITE, 80, 196}, {"BADGES", badges, GREEN_OK, 240, 196}};
   for (const auto& s : stats) {
     textCentered(s.cx, s.y, s.label, 1, GREY);
     textCentered(s.cx, s.y + 11, s.value, fitSize(s.value, 150, 2), s.color);
   }
-  drawButton(kCardButtonX[0], kCardButtonY, kCardButtonW, kCardButtonH, "GANG");
-  drawButton(kCardButtonX[1], kCardButtonY, kCardButtonW, kCardButtonH, "SETTINGS");
 }
 
 constexpr uint16_t BLE_PINK = 0xFA36, GOLD = 0xFEA0;
@@ -791,7 +793,7 @@ void drawStatCard(int x, int y, int w, int h, const char* label, int32_t value, 
 }
 
 void drawTeamScreen() {
-  drawPageHeader("GANG");
+  drawPageHeader("GANG", false);  // any tap returns to OPERATOR
   if (teamScreen.noTeam) { textCentered(kWidth / 2, 110, "NO GANG FOUND", 2, YELLOW_AP); return; }
   if (!teamScreen.valid) {
     textCentered(kWidth / 2, 110, teamScreen.failed ? "GANG UNAVAILABLE" : "NO CACHED GANG", 2, GREY);

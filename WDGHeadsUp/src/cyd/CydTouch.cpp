@@ -194,15 +194,13 @@ bool handleTap(Navigation& nav, int x, int y) {
       backToGrid(nav);  // any tap returns to the grid it came from
       return true;
     case SCREEN_CARD:
-      if (backTapped(x, y)) { backToGrid(nav); return true; }
-      if (y >= kCardButtonY - 10) {
-        nav.screen = x < kWidth / 2 ? SCREEN_TEAM : SCREEN_SETTINGS;
-        return true;
-      }
-      return false;
+      // The gang name opens GANG; any other tap returns to the grid.
+      if (y >= kOperatorGangY - 6 && y < kOperatorGangY + kOperatorGangH + 6) nav.screen = SCREEN_TEAM;
+      else backToGrid(nav);
+      return true;
     case SCREEN_TEAM:
-      if (backTapped(x, y)) { nav.screen = SCREEN_CARD; return true; }
-      return false;
+      nav.screen = SCREEN_CARD;  // any tap returns to OPERATOR
+      return true;
     case SCREEN_SETTINGS:
     case SCREEN_VISUALIZER_SETTINGS: {
       if (backTapped(x, y)) { backToGrid(nav); return true; }
