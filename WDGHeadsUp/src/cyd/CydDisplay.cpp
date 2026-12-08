@@ -587,14 +587,17 @@ void drawDetailScreen() {
   for (int i = 0; i < tierCount; ++i) {
     const int tier = tierList[i];
     const int col = i / 5, row = i % 5;
-    const int x = 8 + col * 158, y = 110 + row * 26;
+    // Each column: label at x, count right-aligned at x + 140; a divider
+    // keeps the left column's counts apart from the right column's labels.
+    const int x = col ? 170 : 8, y = 110 + row * 26;
     char range[16], count[16];
     if (tier == 10 && maxLevel > 100) snprintf(range, sizeof(range), "T10 L91+");
     else snprintf(range, sizeof(range), "T%d L%d-%d", tier, (tier - 1) * 10 + 1, tier * 10);
     snprintf(count, sizeof(count), "%ld", static_cast<long>(tierCountAt(tier)));
     textAt(x, y + 4, range, 1, tierColor(tier));
-    textAt(x + 150 - textWidth(count, 2), y, count, 2, tierColor(tier));
+    textAt(x + 140 - textWidth(count, 2), y, count, 2, tierColor(tier));
   }
+  if (tierCount > 5) gfx->drawFastVLine(kWidth / 2, 108, 126, GREY);
 }
 
 void drawCardScreen() {
@@ -616,7 +619,7 @@ void drawCardScreen() {
   char line1[97] = {}, line2[97] = {};
   memcpy(line1, gang, layout.line1Len);
   if (layout.twoLines()) memcpy(line2, gang + layout.line2Start, layout.line2Len);
-  const int gangY = layout.twoLines() ? 82 : 88;
+  const int gangY = layout.twoLines() ? 78 : 84;
   textCentered(kWidth / 2, gangY, line1, layout.textSize, CYAN_AP);
   if (line2[0]) textCentered(kWidth / 2, gangY + layout.textSize * 8 + 3, line2,
                              layout.textSize, CYAN_AP);
@@ -624,7 +627,7 @@ void drawCardScreen() {
   const char* state = operatorProfile.valid ? "WDGWARS // SYNCED"
                     : operatorProfile.refreshing ? "UPDATING PROFILE"
                     : operatorProfile.failed ? "UPDATE UNAVAILABLE" : "AWAITING PROFILE";
-  textCentered(kWidth / 2, 114, state, 1,
+  textCentered(kWidth / 2, 119, state, 1,
                operatorProfile.failed && !operatorProfile.valid ? YELLOW_AP : GREY);
 
   char wifi[20], ble[20], total[20], badges[20];
@@ -637,8 +640,8 @@ void drawCardScreen() {
     strcpy(wifi, "--"); strcpy(ble, "--"); strcpy(total, "--"); strcpy(badges, "--");
   }
   struct Stat { const char* label; const char* value; uint16_t color; int cx; int y; };
-  const Stat stats[4] = {{"WI-FI", wifi, CYAN_AP, 80, 128}, {"BLE", ble, 0xFA36, 240, 128},
-                         {"TOTAL", total, WHITE, 80, 164}, {"BADGES", badges, GREEN_OK, 240, 164}};
+  const Stat stats[4] = {{"WI-FI", wifi, CYAN_AP, 80, 131}, {"BLE", ble, 0xFA36, 240, 131},
+                         {"TOTAL", total, WHITE, 80, 166}, {"BADGES", badges, GREEN_OK, 240, 166}};
   for (const auto& s : stats) {
     textCentered(s.cx, s.y, s.label, 1, GREY);
     textCentered(s.cx, s.y + 11, s.value, fitSize(s.value, 150, 2), s.color);
