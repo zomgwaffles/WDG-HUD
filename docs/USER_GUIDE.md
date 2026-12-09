@@ -16,7 +16,7 @@ WDG // HUD is an **offline-first watch display** for [WDGWars](https://wdgwars.p
 4. Confirm Android **DRIVING SESSION → SESSION ACTIVE** and that the watch receives GPS and sector updates. Successful BLE connection normally starts the driving session.
 5. After the first validated sync, the watch can display retained data offline. Unknown sectors may remain marked `?` until fetched successfully.
 
-Do not force-stop the companion during a drive; Android's foreground service handles background GPS/BLE when the Activity is not visible.
+Do not force-stop the companion during a drive; Android's foreground service handles background GPS/BLE when the Activity is not visible. Minimizing the app or turning the screen off keeps the session running. **Swiping the app away in Recents ends it** (since H8.54), as does **STOP SESSION** in the notification or **STOP DRIVING SESSION** in the app.
 
 ## 2. Watch interaction map
 

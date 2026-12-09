@@ -1813,6 +1813,19 @@ class DrivingSessionService : Service() {
         getSharedPreferences("wdghud_session",MODE_PRIVATE).edit().putBoolean("active",false).apply()
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
+    /**
+     * H8.54: swiping the app away in Recents closes it for good, so the driving
+     * session ends too: GPS, BLE and the notification stop, and the HUD keeps
+     * its last-good data. Minimizing never reaches here (the task stays), so
+     * background driving is unchanged. The next HUD connection with the app
+     * open starts a new session as before.
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        log("H8.54 app closed from Recents; ending driving session")
+        shutdown()
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
     override fun onDestroy() {
         shutdown()
         executor.shutdownNow()

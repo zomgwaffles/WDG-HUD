@@ -62,6 +62,8 @@ For a later version, install the new APK **over** the old one. Don't uninstall f
 4. Turn the HUD on near the phone. It shows a **six-digit code**. Enter that code in the **Android Bluetooth pairing** pop-up.
 5. When it connects, the app shows **DRIVING SESSION // ACTIVE** by itself and the HUD fills in. There's no start button to press.
 
+While driving you can switch apps or turn the screen off: the session keeps running in the background (Android shows a notification for it). **Swiping WDG // HUD away in Recents ends the session.** GPS and Bluetooth stop, and the HUD keeps showing its last data. The **STOP SESSION** button in the notification does the same.
+
 Optional: paste your own `https://wdgwars.pl/card/….svg` address under **OPTIONAL // PUBLIC PROFILE CARD** to show your card at the top of the app.
 
 ## 4. Using the HUD
