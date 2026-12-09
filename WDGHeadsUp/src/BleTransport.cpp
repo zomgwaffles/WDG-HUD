@@ -48,14 +48,15 @@ constexpr const char* RESPONSE_UUID = "e4c1a102-7c0d-4f91-a2d4-7a50a9d1b001";
 
 NimBLECharacteristic* response = nullptr;
 
-// H8.49: onWrite (NimBLE host task) answers a command with setValue + notify
-// while pollBle (loop task) publishes its own messages on the same
-// characteristic. Without this lock a pollBle setValue could land between a
-// reply's setValue and its notify: the phone got the other message twice and
-// never the reply. On the CYD that lost the CAPS answer almost every time
-// (CAPS? also queues CFG:STALE), so the phone fell back to legacy mode and
-// sent neither CENTER nor the loss markers. The wait is bounded so a stuck
-// holder can never wedge either task.
+// H8.49: onWrite (NimBLE host task) answers a command while pollBle (loop
+// task) publishes its own messages on the same characteristic. A bare
+// notify() only marks the characteristic updated (ble_gatts_chr_updated):
+// the host sends one notification later, reading whatever value is current
+// then, and back-to-back marks merge. So a CFG:STALE queued by CAPS? replaced
+// the CAPS answer and the phone saw only the CFG, fell back to legacy, and
+// sent neither CENTER nor the loss markers. Every reply now goes out with its
+// own copy of the bytes (sendNow), and the bounded lock keeps setValue and
+// that send together.
 SemaphoreHandle_t responseLock = nullptr;
 struct ResponseGuard {
   bool held = false;
@@ -66,10 +67,16 @@ struct ResponseGuard {
   ResponseGuard(const ResponseGuard&) = delete;
   ResponseGuard& operator=(const ResponseGuard&) = delete;
 };
+// Notify the current value as an explicit copy, so it cannot be merged with
+// or replaced by a later setValue.
+void sendNow() {
+  const std::string bytes = response->getValue();
+  response->notify(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+}
 template <typename T> void publishResponse(const T& value) {
   ResponseGuard guard(pdMS_TO_TICKS(50));
   response->setValue(value);
-  response->notify();
+  sendNow();
 }
 volatile bool connected = false;
 // G5A44: a GATT connection is not trusted until NimBLE confirms encryption,
@@ -642,7 +649,7 @@ class CommandCallbacks : public NimBLECharacteristicCallbacks {
     } else {
       response->setValue("ERR:UNKNOWN_COMMAND");
     }
-    response->notify();
+    sendNow();
   }
 };
 
