@@ -625,7 +625,7 @@ void drawLossPanel(const wdg::LossDetail& loss, uint16_t color, int top) {
 }
 
 void drawDetailScreen() {
-  drawPageHeader("SECTOR INTEL");
+  drawPageHeader("SECTOR INTEL", false);  // H8.43: any tap returns to the grid
   // H8.41: the sector's WDGWars losses share the page with the tiers.
   int32_t lossNorth = 0, lossEast = 0;
   wdg::LossDetail loss;
