@@ -4,6 +4,8 @@
 
 **G5A50.5f update:** Maintainer-reported RC6 uses the **existing** private release signing identity for `io.github.zomgwaffles.wdghud`, test code `10005`, name `1.0.0-rc6`. The checked-in release variant remains the public placeholder `10000` / `1.0.0`. Legacy build scripts pin older Git commits, so do not rerun on `662f93c` without a source and signing review. Keep all keystore material and passwords outside Git.
 
+**2026-12 update:** private candidates are now built with `tools/release/Build-PrivateRc.ps1 -Rc N -SourceCommit <sha>`. It builds from `git archive` of that one commit, gives RC N versionCode `9999+N` and versionName `1.0.0-rcN`, and checks the signing certificate against the previous RC. It writes to `WDGHUD-Android/app/build/outputs/rcN-private/`. Friend kits are made from such an RC with `tools/release/Build-FriendKit.ps1 -Rc N` (no signing, no passwords). The maintainer types the keystore password; it is never stored or logged.
+
 ## Application separation
 
 | | Installed development app | Distinct release build |

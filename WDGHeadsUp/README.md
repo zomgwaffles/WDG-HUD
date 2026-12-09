@@ -1,6 +1,6 @@
-# WDGHeadsUp — ESP32-S3 watch firmware
+# WDGHeadsUp — HUD firmware (watch and CYD)
 
-This is the **full watch firmware project**, not an overlay to copy onto an older development sketch. Build it from the checked-in repository without restoring earlier ZIP patches.
+This is the **full HUD firmware project** for both supported boards: the Waveshare watch (`esp32-s3-devkitc-1`) and the ESP32-2432S028R CYD (`cyd`, `cyd-st7789`; code under `src/cyd/`, see [CYD](../docs/CYD.md)). It is, not an overlay to copy onto an older development sketch. Build it from the checked-in repository without restoring earlier ZIP patches.
 
 **Hardware:** Waveshare ESP32-S3 Touch AMOLED **2.06-inch** watch/development board, 410 × 502 CO5300 AMOLED, ESP32-S3, touch controller and supported onboard peripherals. The current `platformio.ini` specifies 32 MB flash, 8 MB PSRAM and `default_16MB.csv` partition configuration. Treat that file as authoritative rather than substituting older Arduino IDE or PlatformIO settings.
 
@@ -22,6 +22,15 @@ pio run -e esp32-s3-devkitc-1 -t upload --upload-port COM29
 ```
 
 `COM29` is a **historical example**, not a guaranteed port. The watch must be powered on; a USB charging-only cable will not work for flashing. Avoid holding BOOT when resetting unless entering a deliberately required download mode.
+
+## CYD build
+
+```powershell
+pio run -e cyd
+pio run -e cyd -t upload --upload-port COMxx
+```
+
+Use `cyd-st7789` if the screen stays white. The CYD's CH340 port number changes often, and opening its serial port resets the board. For a ready-to-flash merged image, see `tools/release/Build-FriendKit.ps1`.
 
 ## Tests
 

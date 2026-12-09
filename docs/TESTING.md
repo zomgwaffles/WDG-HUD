@@ -35,8 +35,11 @@ From `WDGHeadsUp`:
 
 ```powershell
 pio run -e esp32-s3-devkitc-1
+pio run -e cyd
 pio test -e native
 ```
+
+As of H8.51: 59 native test cases and 155 Android unit tests.
 
 Native tests need an installed host C++ compiler. To upload to hardware:
 
@@ -63,6 +66,17 @@ Use the actual detected COM port if the uploader cannot find the board. Preserve
 - [ ] A saved profile card displays the chosen user's card, persists after app restart and can be removed (G5A49.1).
 - [ ] G5A50.1 privacy rules: verify the release manifest has `allowBackup=false` and correct cloud/transfer extraction rules; test an in-place app upgrade retains existing local AP history and encrypted credentials.
 
+## CYD smoke checks
+
+- [ ] First boot asks for touch calibration; after it, taps land on the buttons. **SET → CALIBRATE TOUCH** redoes it, and the result survives a reboot.
+- [ ] `cyd` shows the HUD on an ILI9341 board; a plain white screen means flash `cyd-st7789`.
+- [ ] App with **HUD DEVICE → CYD** pairs with `WDG HUD CYD` using the on-screen PIN, then logs `watch capabilities=CAPS,3,…` (not `CAPS unavailable`) and `WATCH_SEND_CENTER`.
+- [ ] 3×3 and 5×5 fill; the **5x5/3x3**, **OPER** and **SET** buttons work; a square opens Sector Intel and any tap returns.
+- [ ] OPERATOR: the gang name opens GANG, any other tap returns to the grid; GANG returns to OPERATOR on any tap.
+- [ ] With the website login active, the phone log shows `LOSS SUPPORTED LOSS,1`, `LOSS:OK` and one `LOSSD:OK` per loss sector. The matching squares show a marker in the top-left corner, and Sector Intel shows the loss panel.
+- [ ] After a CYD reboot with the phone awake, the grid and markers return within seconds.
+- [ ] Brightness and SECTOR SYNC survive a reboot; changing SECTOR SYNC logs `CFG:STALE,N` on the phone.
+
 ## Data-integrity and field scenarios
 
 - [ ] With mobile data disabled, GPS crossing into adjacent coordinate sectors recenters using local geometry; no network request is required for the crossing decision.
@@ -82,6 +96,6 @@ Maintainer-reported live `/api/member-territories` metadata: `grid_lat = 0.02`, 
 
 ## Good bug reports
 
-Include commit hash, Android version/model, watch board/firmware build, exact steps, expected vs actual, and sanitized build output. Relevant Android Logcat categories include `WDGHUD_BLE`, `WDGHUD_GEO`, `WDGHUD_CACHE` and `WDGHUD_PREFETCH`. Never share API keys, passkeys, session cookies, full coordinates, personal routes or unredacted account data.
+Include commit hash, Android version/model, watch board/firmware build, exact steps, expected vs actual, and sanitized build output. Relevant Android Logcat categories include `WDGHUD_BLE`, `WDGHUD_GEO`, `WDGHUD_CACHE`, `WDGHUD_PREFETCH`, `WDGHUD_PRELOAD` and `WDGHUD_LOSSES`. Never share API keys, passkeys, session cookies, full coordinates, personal routes or unredacted account data.
 
 **Release gate:** Use [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) and document any failures before tagging a release.

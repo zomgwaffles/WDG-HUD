@@ -51,6 +51,14 @@
 - [ ] Publish signed APK and watch firmware artifacts if distribution is intended, with checksums, supported-hardware list, release notes and upgrade/data-retention instructions.
 - [ ] Write a real GitHub Release only when above gates are satisfied or explicitly list beta limitations.
 
+## F. Friend (private) distribution
+
+- [x] Private RC builds from a single committed source (`Build-PrivateRc.ps1`, `git archive`), same release certificate, increasing versionCode (RC34 = 10033).
+- [x] Friend install guide ([FRIEND_INSTALL.md](FRIEND_INSTALL.md)) and kit script (`Build-FriendKit.ps1`) that adds merged watch/CYD firmware, checksums, the licence and a source link.
+- [ ] A friend completes the kit install (flash, APK, login, pair) without help, on their own phone and HUD.
+- [ ] Watch shows loss markers, or the guide keeps saying it doesn't.
+- [ ] Phone reconnects to a rebooted HUD with the screen off (needs a BLE `ScanFilter`); today the phone must be woken.
+
 ## Evidence log
 
 | Milestone | Evidence |
@@ -68,5 +76,7 @@
 | G5A50.3b | Public-ID Gradle variant and updated signing drill prepared; later privately built RCs provided additional evidence |
 | G5A50.4e | Maintainer reported RC5 cache/territory fix and persistent watch 5×5 snapshot verified with real hardware |
 | G5A50.5f / RC6 | Maintainer reported successful watch build/upload, accepted Settings/Visualizer hardware UI and 30M/60M authenticated BLE setting logs; 240M logging and prolonged expiry behavior pending |
+| RC7–RC34 | Signed private RCs, same certificate `c951f782…7782`, installed in place over each other on the maintainer's phone (first install time kept) |
+| H8.51 | CYD flashed; phone log shows `CAPS,3,…ACCOUNT1`, `WATCH_SEND_CENTER`, `LOSS:OK` and three `LOSSD:OK` after the reply fix |
 
 This table records reported evidence, **not** an external laboratory certification.

@@ -1,6 +1,8 @@
 # User guide — WDG // HUD
 
-> **Documentation baseline:** G5A50.5f, Git commit [`662f93c`](https://github.com/zomgwaffles/WDG-HUD/commit/662f93c) (2026-11-19). This is a **pre-release** user guide, not a declaration that public v1.0 acceptance is complete. See [Release checklist](RELEASE_CHECKLIST.md).
+> **Documentation baseline:** H8.51, Git commit [`8ea67b1`](https://github.com/zomgwaffles/WDG-HUD/commit/8ea67b1) (2026-12-09); watch sections unchanged since G5A50.5f except where noted. This is a **pre-release** user guide, not a declaration that public v1.0 acceptance is complete. See [Release checklist](RELEASE_CHECKLIST.md).
+>
+> This guide covers the **watch** in detail. The **CYD** (Cheap Yellow Display) shows the same data with buttons instead of swipes: see [CYD](CYD.md). Friends installing from a kit: [Friend install](FRIEND_INSTALL.md).
 
 WDG // HUD is an **offline-first watch display** for [WDGWars](https://wdgwars.pl/). It consists of the **Waveshare ESP32-S3 Touch AMOLED 2.06-inch watch** and an **Android companion**. The phone provides GPS, WDGWars access, sector caching, and authenticated Bluetooth Low Energy (BLE) synchronization. The watch displays the last validated information even during temporary BLE, GPS, or network interruptions.
 
@@ -10,7 +12,7 @@ WDG // HUD is an **offline-first watch display** for [WDGWars](https://wdgwars.p
 
 1. [Install the watch firmware and Android companion](INSTALLATION.md). Both are required for live updates.
 2. In Android **WDGWARS ACCESS**, enter and verify your own WDGWars API key. Sign in through the WDGWars website dialog if the authenticated sector-detail session requires it.
-3. Enable phone Bluetooth and location services. Pair with the BLE device **WDG HUD** using the temporary six-digit code shown on the watch in the Android **system pairing dialog**.
+3. Enable phone Bluetooth and location services. In the **UPLINK** panel pick **HUD DEVICE → WATCH** (or **CYD**). Pair with the BLE device **WDG HUD** (**WDG HUD CYD** for the CYD) using the temporary six-digit code shown on the HUD in the Android **system pairing dialog**.
 4. Confirm Android **DRIVING SESSION → SESSION ACTIVE** and that the watch receives GPS and sector updates. Successful BLE connection normally starts the driving session.
 5. After the first validated sync, the watch can display retained data offline. Unknown sectors may remain marked `?` until fetched successfully.
 
@@ -96,6 +98,21 @@ Selected buttons use **dark text on a cyan fill**; unselected buttons use **whit
 
 The equalizer on the **settings page** is an illustrative mode indicator. Actual microphone-driven animation occurs on the watch HUD when enabled and supported by the audio hardware.
 
+## 5a. Loss / skirmish markers
+
+With the WDGWars website login active, the app fetches your gang's recent **losses** (`/api/my-losses`) for the 5×5 around you, at most every 5 minutes. A sector your gang lost APs in gets a small down-pointing triangle:
+
+| Colour | APs lost |
+| --- | --- |
+| Grey | 25+ |
+| Yellow | 50+ |
+| Orange | 100+ |
+| Red | 500+ |
+
+**LOST** means another gang owns the sector now. **SKIRMISH** means it is still yours but under attack. Sector Intel shows the APs lost, flips, the attacker (in their colour), the current holder and when the last loss was.
+
+The markers appear on the app's **GRID** panel and on the **CYD**. The watch does not show them yet. On a HUD they are kept in RAM only, and the phone resends them after every reconnect.
+
 ## 6. What stays visible when offline?
 
 - **Android** maintains persistent, cumulative geographically keyed sector history. Re-entering a previously visited area should reuse saved records before or while any eligible refresh runs.
@@ -106,14 +123,18 @@ The equalizer on the **settings page** is an illustrative mode indicator. Actual
 
 ## 7. Android companion reference
 
+Panels, top to bottom:
+
 | Panel/control | Purpose |
 | --- | --- |
-| **WATCH UPLINK** | Watch BLE state, connection health, GPS packet counts, reconnect controls |
-| **DRIVING SESSION** | Foreground/background driving-session status; normally starts after watch connection; STOP is available |
-| **SECTOR MATRIX / 3×3** | Automatic sector status and background prefetch; the retired manual 3×3 Sync button is not part of the accepted UI |
+| **Profile card** | Your public card (if saved). Tap it to flip to a GANG card with rank, members and totals, and tap again to flip back |
+| **GRID** | A copy of the HUD: **3×3** / **5×5** buttons, loss markers, tap a square for **SECTOR INTEL**. A status line shows what the phone is fetching |
+| **DRIVING SESSION // ACTIVE / INACTIVE** | Foreground/background driving-session status; starts by itself after the HUD connects; STOP is available |
+| **WATCH / CYD UPLINK** | **HUD DEVICE** picker (WATCH / CYD), BLE state, link health, last HUD response, GPS packet counts, **RECONNECT** |
 | **GPS TELEMETRY** | GPS source, position, speed and accepted course/bearing |
-| **WDGWARS ACCESS** | Your API key verification and website session sign-in |
-| **OPTIONAL // PUBLIC PROFILE CARD** | Optional public SVG card URL for your own account; not an API key |
+| **WDGWARS ACCESS** | API key verification, **LOGIN TO WDGWARS WEBSITE**, and **OPTIONAL // PUBLIC PROFILE CARD** |
+
+**Home Wi-Fi pre-load:** on an unmetered, validated network, and with the website login active, the app fills the **21×21** sectors around you into its history. It makes one request at a time, at most one per second, and slows down when WDGWars is slow. It waits while the 5×5 prefetch runs, and stops at once on mobile data, HTTP 429 or an expired login. Sectors that never answer are treated as probably empty and skipped for hours.
 
 The Android app's login session and private API key serve different functions. Never include the API key, website cookies, pairing PIN, or precise private routes in public bug reports.
 
@@ -121,7 +142,8 @@ The Android app's login session and private API key serve different functions. N
 
 | Symptom | Checks / expected behavior |
 | --- | --- |
-| **No watch connection** | Keep phone nearby; ensure Bluetooth/permissions; use Android **RECONNECT WATCH**. When the watch is disconnected, a short watch **BOOT** press can request BLE advertising again. It is not a factory reset or general unpair command. |
+| **HUD restarted, grid or loss markers empty** | Wake and unlock the phone. Android pauses unfiltered BLE scans with the screen off, so a HUD that rebooted reconnects when the phone wakes. The phone then resends the cache and losses within seconds. |
+| **No watch connection** | Check **HUD DEVICE** matches your board. Keep phone nearby; ensure Bluetooth/permissions; use Android **RECONNECT WATCH** / **RECONNECT CYD**. When the watch is disconnected, a short watch **BOOT** press can request BLE advertising again. It is not a factory reset or general unpair command. |
 | **Pairing prompt fails** | Use the **Android system prompt** and the watch's current temporary six-digit PIN. Do not enter a hardcoded PIN. |
 | **Connected, no new sectors** | Check **SESSION ACTIVE**, GPS telemetry, WDGWars API-key verification and website login. Cached data can remain visible while new requests are unavailable. |
 | **Unknown `?` sectors** | A record has not yet been validated; do not treat it as zero AP. Prefetch can fill the slot later. |

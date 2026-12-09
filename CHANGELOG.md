@@ -2,6 +2,53 @@
 
 This is a **development-history summary**, not a claim of published GitHub releases. Version identifiers `G5Axx` are internal accepted milestones. Android's current `versionName = "1.0"` should not be treated as proof of a published public v1.0. Entries through G5A46.2 derive from the engineering handoff and were checked against the current project structure; later milestones also reflect maintainer-reported local tests.
 
+## Unreleased — H2 to H8.51 (2026-12-04 to 2026-12-09)
+
+Private signed release candidates RC7–RC34 (`io.github.zomgwaffles.wdghud`, `1.0.0-rcN`, same certificate) were built from these commits and installed in-place on the maintainer's phone. None is a public release.
+
+**HUD hardware**
+- **CYD support (H8.30–H8.48):** the ESP32-2432S028R "Cheap Yellow Display" runs the same firmware project (`cyd`, `cyd-st7789` environments) with its own 320×240 screens:
+  - resistive touch with 4-point calibration;
+  - side buttons instead of swipes;
+  - advertised as `WDG HUD CYD`.
+
+  The app gained a **HUD DEVICE** picker (WATCH / CYD).
+- **CYD screens (H8.40–H8.48):**
+  - Operator and Gang without buttons: tap the gang name to open Gang, any other tap goes back;
+  - Sector Intel with the loss panel on the same page;
+  - pale-cyan labels;
+  - a neon "cyberpunk" theme (scanlines, chamfered frames, glitch titles);
+  - vivid gang colours while the tier colours stay identical to the watch;
+  - 5×5 squares show the total plus a hardest-tier corner.
+- **Watch:** long unbroken gang names fit on OPERATOR (H2); the screen sleeps after 60 s with no BLE link (H6); unreachable MEMBERS screen removed (H8.24).
+
+**Data**
+- **Home Wi-Fi pre-load (H7–H7.3):**
+  - fills the 21×21 sectors around you into the history at ≤1 request/s, on unmetered networks only;
+  - yields to the 5×5 prefetch;
+  - a 30 s timeout, and never-answering sectors are skipped as probably empty.
+- **Faster HUD refill (H7.4, H7.5):** the HUD refills from saved sectors packet-by-packet on acknowledgement, with many AP levels packed into one message (`GEOPACK?` / `K,P`). A full 25-sector refill dropped from ~2 minutes to ~14 s.
+- **Loss / skirmish markers (H8.25–H8.29, H8.39–H8.41, H8.50):**
+  - `/api/my-losses` via the website login;
+  - grey/yellow/orange/red bands at 25/50/100/500+ APs lost;
+  - shown on the phone and the CYD (`LOSS?`, `LOSS`, `LOSSD`) in the top-left corner of the square, with details in Sector Intel.
+
+**App**
+- **Phone HUD view (H8–H8.23):**
+  - the GRID panel copies the HUD (3×3, 5×5, Sector Intel) with fetch status;
+  - panels reordered: profile card, grid, driving session, uplink, GPS, access;
+  - the profile card flips to a GANG card when tapped;
+  - Sector Matrix panel removed.
+- Shared 30 s WDGWars read timeout (H8.2).
+
+**Fixes**
+- **Lost BLE replies (H8.49, H8.51):** a bare NimBLE `notify()` merged back-to-back replies, so the CAPS answer was replaced by `CFG:STALE` and the phone fell back to legacy mode, with no CENTER, cache refill or losses. Replies are now sent as explicit copies, and the app asks `CAPS?` up to three times.
+- Firmware: 8 KB NimBLE host stack on the CYD (reboot loop after bonding, H8.35).
+
+**Docs and release**
+- Documentation refreshed for all of the above.
+- New [Friend install](docs/FRIEND_INSTALL.md), [CYD](docs/CYD.md) and `tools/release/Build-FriendKit.ps1`, which packages a signed RC APK with merged, ready-to-flash firmware.
+
 ## Unreleased — documentation sync to G5A50.5f (2026-11-20)
 
 - Added an approved **2700 × 2040** one-page watch interaction map (PNG and PDF) under `docs/images/`.

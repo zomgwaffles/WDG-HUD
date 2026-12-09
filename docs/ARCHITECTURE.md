@@ -1,6 +1,6 @@
 # Engineering architecture — WDG // HUD
 
-**Source baseline for this documentation update:** `main` at [`662f93c`](https://github.com/zomgwaffles/WDG-HUD/commit/662f93c) (G5A50.5f, 2026-11-19). Earlier G5A49 implementation details are retained where still applicable; this document is not a claim of independently verified hardware failure-path acceptance.
+**Source baseline for this documentation update:** `main` at [`8ea67b1`](https://github.com/zomgwaffles/WDG-HUD/commit/8ea67b1) (H8.51, 2026-12-09); earlier sections date from G5A50.5f (`662f93c`). Earlier G5A49 implementation details are retained where still applicable; this document is not a claim of independently verified hardware failure-path acceptance.
 
 ## Data path
 
@@ -15,10 +15,11 @@ WDGWars HTTPS API / authenticated website session
                  |
        Authenticated BLE GATT + ACKed packet flows
                  |
-        Waveshare ESP32-S3 watch (Arduino/NimBLE)
+   Waveshare ESP32-S3 watch  or  ESP32-2432S028R CYD
+        (same firmware project, Arduino/NimBLE)
                  |
-     Watch NVS snapshots --> 3x3 / 5x5 / Intel /
-                             OPERATOR / GANG / SETTINGS
+     HUD NVS snapshots --> 3x3 / 5x5 / Intel /
+                           OPERATOR / GANG / SETTINGS
 ```
 
 **Ownership:** Android handles account credentials, GPS, the web/API, cache persistence and transfer scheduling. The watch handles rendering, touch, BLE receiving, protocol checks and durable display snapshots. The watch does **not** store the API key or issue its own WDGWars HTTP requests.
@@ -38,6 +39,12 @@ WDGWars HTTPS API / authenticated website session
 | `WDGHeadsUp/src/GeoSectorCache.cpp` | Watch geography/cache and sector recentering |
 | `WDGHeadsUp/src/LastGoodStore.cpp`, `src/AccountScopedStore.cpp` | Persist validated geographic snapshots plus account-scoped personal OPERATOR/GANG data across reboot |
 | `WDGHeadsUp/src/Display.cpp`, `src/Touch.cpp` | Native-resolution watch screens and gestures |
+| `WDGHeadsUp/src/cyd/CydDisplay.cpp`, `CydTouch.cpp`, `CydLayout.h` | CYD screens (320×240), resistive touch + calibration; built instead of the watch files by the `cyd` environments |
+| `WDGHeadsUp/include/LossWindow.h` | Parses the `LOSS` window and `LOSSD` details; RAM-only loss table with ageing |
+| `MyLosses.kt`, `LossSync.kt` | Fetch `/api/my-losses` (website session) for the 5×5; probe `LOSS?` and send window + details to a HUD that supports them |
+| `AreaPreloader.kt`, `AreaPreloadPlan.kt`, `PortalBusy.kt` | Home Wi-Fi 21×21 pre-load into the cumulative history, ≤1 request/s, yields to the 5×5 prefetch |
+| `PhoneHudMirror.kt`, `PhoneHudMirrorUi.kt` | The app's GRID panel: a copy of the HUD 3×3/5×5/Intel with fetch status and loss markers |
+| `HudDevice.kt` | WATCH / CYD choice; the app connects only to the advertised name of the chosen board |
 
 ## Sector coordinates, anchors and lookahead
 
@@ -84,7 +91,8 @@ The permanent anchor registry stores immutable bounds in SQLite, separately from
 - Read/notify/response characteristic: `e4c1a102-7c0d-4f91-a2d4-7a50a9d1b001`.
 - Firmware requests LE Secure Connections with passkey pairing, encryption, MITM authentication and bonding. It checks those properties before accepting commands; Android uses OS pairing dialogs. Hardware downgrade/security testing remains necessary.
 - Android considers the link ready after negotiated ATT MTU **at least 64**; watch responds to capability negotiation. Current firmware advertises capabilities including `VIEW,ATOMIC,GANG,GANG96,GEO25,ACCOUNT1`. An authenticated Android BLE owner must complete `OWNER,<32 hex chars>` with `OWNER:OK` acknowledgment before personal `PROFILE` or `TEAM` traffic.
-- Message families include `GPS`, `CENTER`, geographic cache packets, legacy `BEGIN/CELL/LVL/RAW/END`, `PROFILE`, `TEAM` (user-facing **GANG**), `TIME`, settings, and PING/PONG heartbeat. The packet receiver stages/validates complete snapshots and acknowledges writes; failed partial transfers should never replace committed display state.
+- Message families include `GPS`, `CENTER`, geographic cache packets (`GEOPACK?` → packed `K,P` levels), legacy `BEGIN/CELL/LVL/RAW/END`, `PROFILE`, `TEAM` (user-facing **GANG**), `TIME`, settings, PING/PONG heartbeat, and on the CYD `LOSS?` / `LOSS` / `LOSSD` (see [CYD](CYD.md#loss-data-on-the-wire)).
+- **Replies are sent as explicit copies (H8.51).** A bare NimBLE `notify()` only marks the characteristic as changed; the host sends one notification later with whatever value is current then. Back-to-back replies therefore merged, and the `CFG:STALE` queued by `CAPS?` replaced the CAPS answer. Every reply now notifies its own bytes, under a short lock shared by the BLE host task (`onWrite`) and the loop task (`pollBle`). The app also asks `CAPS?` up to three times per connection before treating a HUD as legacy (no `CENTER`, no cache refill, no losses). The packet receiver stages/validates complete snapshots and acknowledges writes; failed partial transfers should never replace committed display state.
 - G5A47 automatically starts the driving service on a ready watch connection. On app foreground/background transitions, only **one** of the Activity or Service should own BLE/GATT at a time.
 
 The repository still contains a **historical G4A proposal** in `WDGHUD-Android/WDG_HUD_E5_17_G4A_PROTOCOL/`. Its `not integrated` status and old 21-sector lookahead are **superseded**. Read production Kotlin/C++ as authority; do not use that proposal as an up-to-date protocol spec.
