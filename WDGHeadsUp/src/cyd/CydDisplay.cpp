@@ -495,19 +495,15 @@ void draw5x5Tile(int slot) {
   int32_t tiers[11] = {};
   if (!geoCacheRead5x5(slot, &data, nullptr, tiers)) { unknownTile(x, y, kGrid5Tile); return; }
   tileFrame(x, y, kGrid5Tile, data.territoryColor);
-  int dominant = 0;
+  // H8.48: no tier line (the most common tier was nearly always T1). The
+  // hardest tier present fills the cut corner, as on the 3x3.
+  int hardest = 0;
   for (int tier = 1; tier <= 10; ++tier)
-    if (tiers[tier] > 0 && (dominant == 0 || tiers[tier] > tiers[dominant])) dominant = tier;
+    if (tiers[tier] > 0) hardest = tier;
+  if (hardest) cornerFlag(x, y, kGrid5Tile, tileCut(kGrid5Tile), tierColor(hardest));
   char total[18];
   snprintf(total, sizeof(total), "%d", data.total);
-  textCentered(x + kGrid5Tile / 2, y + 12, total, 1, WHITE);  // one size: 5x5 fits 6 digits
-  if (dominant) {
-    char line[8];
-    snprintf(line, sizeof(line), "T%d", dominant);
-    textCentered(x + kGrid5Tile / 2, y + 28, line, 1, tierColor(dominant));
-  } else {
-    textCentered(x + kGrid5Tile / 2, y + 28, "EMPTY", 1, LABEL);
-  }
+  textCentered(x + kGrid5Tile / 2, y + 18, total, 1, WHITE);  // one size: 5x5 fits 6 digits
   if (slot == 12) {  // you are here: magenta brackets inside the center tile
     const int l = x + 5, r = x + kGrid5Tile - 6, t = y + 5, b = y + kGrid5Tile - 6;
     gfx->drawFastHLine(l, t, 5, ACCENT); gfx->drawFastVLine(l, t, 5, ACCENT);
