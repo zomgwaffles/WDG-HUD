@@ -60,8 +60,8 @@ uint16_t vivid(uint16_t c) {
   return static_cast<uint16_t>(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
 }
 
-// The watch's ten AP hardness tier colors, made vivid for the CYD panel.
-uint16_t tierColorBase(int tier) {
+// Same ten AP hardness tier colors as the watch (H8.47: not made vivid).
+uint16_t tierColor(int tier) {
   switch (tier) {
     case 1: return 0x7CD6;
     case 2: return 0x06FE;
@@ -76,7 +76,6 @@ uint16_t tierColorBase(int tier) {
     default: return GREY;
   }
 }
-uint16_t tierColor(int tier) { return tier >= 1 && tier <= 9 ? vivid(tierColorBase(tier)) : tierColorBase(tier); }
 
 Arduino_DataBus* bus = new Arduino_ESP32SPI(kLcdDc, kLcdCs, kLcdSck, kLcdMosi,
                                             kLcdMiso, HSPI);
