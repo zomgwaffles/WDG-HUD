@@ -41,6 +41,8 @@ constexpr uint16_t BG = 0x0000, PANEL = 0x1082, WHITE = 0xFFFF;
 constexpr uint16_t GREY = 0x8410, RED_AP = 0xF800, ORANGE_AP = 0xFD20;
 constexpr uint16_t YELLOW_AP = 0xFFE0, CYAN_AP = 0x07FF, GREEN_OK = 0x07E0;
 constexpr uint16_t MAGENTA = 0xFA5F;
+// H8.43: labels and rules in the HUD's cyan family instead of mid grey.
+constexpr uint16_t LABEL = 0x8EFF, RULE = 0x2B2F;
 
 // Same ten AP hardness tier colors as the watch.
 uint16_t tierColor(int tier) {
@@ -260,7 +262,7 @@ void drawPageHeader(const char* title, bool back = true) {
   gfx->fillScreen(BG);
   textAt(6, 6, title, 2, CYAN_AP);
   if (back) drawButton(kBackX, kBackY, kBackW, kBackH, "BACK");
-  gfx->drawFastHLine(4, 34, kWidth - 8, GREY);
+  gfx->drawFastHLine(4, 34, kWidth - 8, RULE);
 }
 
 // ---------------------------------------------------------------- grid tiles
@@ -397,7 +399,7 @@ void draw5x5Tile(int slot) {
     snprintf(line, sizeof(line), "T%d", dominant);
     textCentered(x + kGrid5Tile / 2, y + 28, line, 1, tierColor(dominant));
   } else {
-    textCentered(x + kGrid5Tile / 2, y + 28, "EMPTY", 1, GREY);
+    textCentered(x + kGrid5Tile / 2, y + 28, "EMPTY", 1, LABEL);
   }
   if (slot == 12) gfx->fillRect(x + kGrid5Tile / 2 - 5, y + kGrid5Tile - 5, 10, 2, CYAN_AP);
   drawLossMarker(x, y, kGrid5Tile, lossLevelForSlot(slot, 5));
@@ -472,7 +474,7 @@ void drawSideClock() {
   const bool valid = readClock(h, m);
   if (valid) snprintf(digits, sizeof(digits), "%02u:%02u", h, m);
   else snprintf(digits, sizeof(digits), "--:--");
-  textCentered(kSideX + kSideW / 2, 54, digits, 2, valid ? CYAN_AP : GREY);
+  textCentered(kSideX + kSideW / 2, 54, digits, 2, valid ? CYAN_AP : LABEL);
 }
 
 void drawHeadingArrow() {
@@ -530,7 +532,7 @@ void drawHudStatus(bool force) {
   if (force || strcmp(text, renderedStatus) != 0) {
     gfx->fillRect(kSideX, 32, kSideW, 10, BG);
     const uint16_t color = hudStatus == HudStatus::Complete ? 0x4E4E
-                         : hudStatus == HudStatus::Idle ? GREY : CYAN_AP;
+                         : hudStatus == HudStatus::Idle ? LABEL : CYAN_AP;
     textCentered(kSideX + kSideW / 2, 33, text, 1, color);
   }
   gfx->fillRect(kSideX + 2, 44, kSideW - 4, 3, BG);
@@ -594,7 +596,7 @@ void drawLossPanel(const wdg::LossDetail& loss, uint16_t color, int top) {
            static_cast<long>(loss.apsLost));
   textAt(x + 12, top + 6, line, 2, color);
   snprintf(line, sizeof(line), "%ld FLIP%s", static_cast<long>(loss.flips), loss.flips == 1 ? "" : "S");
-  textAt(x + w - 8 - textWidth(line, 1), top + 10, line, 1, GREY);
+  textAt(x + w - 8 - textWidth(line, 1), top + 10, line, 1, LABEL);
 
   // Line 2: BY <attacker> in the attacker's gang color.
   int y = top + 27;
@@ -602,7 +604,7 @@ void drawLossPanel(const wdg::LossDetail& loss, uint16_t color, int top) {
     const uint16_t attackerColor =
         loss.attackerColor >= 0 ? static_cast<uint16_t>(loss.attackerColor) : WHITE;
     const uint8_t size = fitSize(loss.attacker, w - 48, 2);
-    textAt(x + 12, y + (size == 2 ? 4 : 0), "BY", 1, GREY);
+    textAt(x + 12, y + (size == 2 ? 4 : 0), "BY", 1, LABEL);
     textAt(x + 30, y, loss.attacker, size, attackerColor);
     y += size * 8 + 4;
   }
@@ -621,7 +623,7 @@ void drawLossPanel(const wdg::LossDetail& loss, uint16_t color, int top) {
   } else {
     textAt(x + 12, y, "STILL OURS - UNDER ATTACK", 1, WHITE);
   }
-  if (when[0]) textAt(x + w - 8 - textWidth(when, 1), y, when, 1, GREY);
+  if (when[0]) textAt(x + w - 8 - textWidth(when, 1), y, when, 1, LABEL);
 }
 
 void drawDetailScreen() {
@@ -638,7 +640,7 @@ void drawDetailScreen() {
   const bool from5x5 = activeNavigation && activeNavigation->detailFrom5x5;
   if (viewportDisplayActive() && !from5x5) {
     textCentered(kWidth / 2, hasLoss ? 80 : 100, "TIER DATA NOT LOADED", 2, YELLOW_AP);
-    textCentered(kWidth / 2, hasLoss ? 108 : 130, "SYNC FOR FULL SECTOR DETAIL", 1, GREY);
+    textCentered(kWidth / 2, hasLoss ? 108 : 130, "SYNC FOR FULL SECTOR DETAIL", 1, LABEL);
     if (hasLoss) drawLossPanel(loss, lossTint, lossTop);
     return;
   }
@@ -684,7 +686,7 @@ void drawDetailScreen() {
   // TOTAL AP and the highest level present.
   const int statY = bannerY + bannerH + 6;
   char label[40];
-  textAt(8, statY + 4, "TOTAL AP", 1, GREY);
+  textAt(8, statY + 4, "TOTAL AP", 1, LABEL);
   snprintf(label, sizeof(label), "%d", sector.total);
   textAt(62, statY, label, 2, WHITE);
   int maxLevel = 0;
@@ -693,10 +695,10 @@ void drawDetailScreen() {
   const int maxTier = maxLevel ? min(10, (maxLevel - 1) / 10 + 1) : 0;
   snprintf(label, sizeof(label), "L%02d", maxLevel);
   const int maxX = kWidth - 8 - textWidth(label, 2);
-  textAt(maxX - 30, statY + 4, "MAX", 1, GREY);
-  textAt(maxX, statY, label, 2, maxTier ? tierColor(maxTier) : GREY);
+  textAt(maxX - 30, statY + 4, "MAX", 1, LABEL);
+  textAt(maxX, statY, label, 2, maxTier ? tierColor(maxTier) : LABEL);
   const int listTop = statY + 22;
-  gfx->drawFastHLine(4, listTop - 3, kWidth - 8, GREY);
+  gfx->drawFastHLine(4, listTop - 3, kWidth - 8, RULE);
 
   // All populated tiers in two columns of five: "T3 L21-30" left, the AP count
   // right-aligned. Rows shrink to fit above the loss panel.
@@ -705,7 +707,7 @@ void drawDetailScreen() {
     if (tierCountAt(tier) > 0) tierList[tierCount++] = tier;
   const int listBottom = lossTop - 4;
   if (!tierCount) {
-    textCentered(kWidth / 2, (listTop + listBottom) / 2 - 8, "AWAITING DATA", 2, GREY);
+    textCentered(kWidth / 2, (listTop + listBottom) / 2 - 8, "AWAITING DATA", 2, LABEL);
   } else {
     const int rows = min(5, tierCount > 5 ? 5 : tierCount);
     const int pitch = min(26, (listBottom - listTop) / max(rows, 1));
@@ -721,7 +723,7 @@ void drawDetailScreen() {
       textAt(x, y + (countSize == 2 ? 4 : 0), range, 1, tierColor(tier));
       textAt(x + 140 - textWidth(count, countSize), y, count, countSize, tierColor(tier));
     }
-    if (tierCount > 5) gfx->drawFastVLine(kWidth / 2, listTop - 1, rows * pitch - 2, GREY);
+    if (tierCount > 5) gfx->drawFastVLine(kWidth / 2, listTop - 1, rows * pitch - 2, RULE);
   }
   if (hasLoss) drawLossPanel(loss, lossTint, lossTop);
 }
@@ -758,7 +760,7 @@ void drawCardScreen() {
                     : operatorProfile.refreshing ? "UPDATING PROFILE"
                     : operatorProfile.failed ? "UPDATE UNAVAILABLE" : "AWAITING PROFILE";
   textCentered(kWidth / 2, 130, state, 1,
-               operatorProfile.failed && !operatorProfile.valid ? YELLOW_AP : GREY);
+               operatorProfile.failed && !operatorProfile.valid ? YELLOW_AP : LABEL);
 
   char wifi[20], ble[20], total[20], badges[20];
   if (operatorProfile.valid) {
@@ -773,7 +775,7 @@ void drawCardScreen() {
   const Stat stats[4] = {{"WI-FI", wifi, CYAN_AP, 80, 150}, {"BLE", ble, 0xFA36, 240, 150},
                          {"TOTAL", total, WHITE, 80, 196}, {"BADGES", badges, GREEN_OK, 240, 196}};
   for (const auto& s : stats) {
-    textCentered(s.cx, s.y, s.label, 1, GREY);
+    textCentered(s.cx, s.y, s.label, 1, LABEL);
     textCentered(s.cx, s.y + 11, s.value, fitSize(s.value, 150, 2), s.color);
   }
 }
@@ -784,7 +786,7 @@ constexpr uint16_t BLE_PINK = 0xFA36, GOLD = 0xFEA0;
 void drawStatCard(int x, int y, int w, int h, const char* label, int32_t value, uint16_t color) {
   gfx->fillRoundRect(x, y, w, h, 6, PANEL);
   gfx->fillRoundRect(x, y, 5, h, 2, color);
-  textAt(x + 12, y + 6, label, 1, GREY);
+  textAt(x + 12, y + 6, label, 1, LABEL);
   char number[20];
   if (value < 0) snprintf(number, sizeof(number), "--");
   else formatCount(static_cast<uint32_t>(value), number);
@@ -796,7 +798,7 @@ void drawTeamScreen() {
   drawPageHeader("GANG", false);  // any tap returns to OPERATOR
   if (teamScreen.noTeam) { textCentered(kWidth / 2, 110, "NO GANG FOUND", 2, YELLOW_AP); return; }
   if (!teamScreen.valid) {
-    textCentered(kWidth / 2, 110, teamScreen.failed ? "GANG UNAVAILABLE" : "NO CACHED GANG", 2, GREY);
+    textCentered(kWidth / 2, 110, teamScreen.failed ? "GANG UNAVAILABLE" : "NO CACHED GANG", 2, LABEL);
     return;
   }
   const uint16_t gangColor = teamScreen.teamColor;
@@ -977,7 +979,7 @@ void drawBlePairingCode(uint32_t code) {
   snprintf(digits, sizeof(digits), "%06lu", static_cast<unsigned long>(code));
   textCentered(kWidth / 2, 96, digits, 5, CYAN_AP);
   textCentered(kWidth / 2, 160, "ENTER ON YOUR PHONE", 2, WHITE);
-  textCentered(kWidth / 2, 196, "Only pair when your phone asks", 1, GREY);
+  textCentered(kWidth / 2, 196, "Only pair when your phone asks", 1, LABEL);
 }
 
 void setOperatorProfile(const char* username, const char* gang, uint32_t wifi,
@@ -1130,7 +1132,7 @@ void cyd::drawTouchCalibrationTarget(int x, int y, int step, int total) {
   char line[32];
   snprintf(line, sizeof(line), "PRESS AND HOLD THE + (%d/%d)", step, total);
   textCentered(kWidth / 2, 110, line, 1, WHITE);
-  textCentered(kWidth / 2, 126, "a stylus or fingernail is most accurate", 1, GREY);
+  textCentered(kWidth / 2, 126, "a stylus or fingernail is most accurate", 1, LABEL);
   gfx->drawFastHLine(x - 12, y, 25, YELLOW_AP);
   gfx->drawFastVLine(x, y - 12, 25, YELLOW_AP);
   gfx->drawCircle(x, y, 6, YELLOW_AP);
