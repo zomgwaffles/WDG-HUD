@@ -27,6 +27,16 @@ $ErrorActionPreference = 'Stop'
 function Assert-Exit([string]$step) {
     if ($LASTEXITCODE -ne 0) { throw "$step failed (exit $LASTEXITCODE)." }
 }
+# Runs a native tool and judges it by its exit code only. Windows PowerShell
+# turns a tool's stderr lines (PlatformIO and esptool print progress there)
+# into errors when output is redirected, which would stop the script mid-build.
+function Invoke-Tool([string]$step, [string]$exe, [string[]]$arguments) {
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $exe @arguments 2>&1 | ForEach-Object { "$_" } | Out-Host }
+    finally { $ErrorActionPreference = $saved }
+    Assert-Exit $step
+}
 
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $outputs = Join-Path $repo 'WDGHUD-Android\app\build\outputs'
@@ -87,16 +97,16 @@ try {
 New-Item -ItemType Directory -Path (Join-Path $kit 'firmware') | Out-Null
 foreach ($b in $boards) {
     Write-Host "Building $($b.env)..."
-    & $Pio run -d $firmwareDir -e $b.env | Out-Host
-    Assert-Exit "pio run -e $($b.env)"
+    Invoke-Tool "pio run -e $($b.env)" $Pio @('run', '-d', $firmwareDir, '-e', $b.env)
     $build = Join-Path $firmwareDir ".pio\build\$($b.env)"
     $full = Join-Path $kit "firmware\wdghud-$($b.name)-FULL-flash-at-0x0.bin"
-    & $Esptool --chip $b.chip merge-bin -o $full --flash-mode dio --flash-freq $b.freq --flash-size $b.size `
-        $b.boot (Join-Path $build 'bootloader.bin') `
-        0x8000 (Join-Path $build 'partitions.bin') `
-        0xe000 $BootApp0 `
-        0x10000 (Join-Path $build 'firmware.bin') | Out-Host
-    Assert-Exit "esptool merge-bin ($($b.env))"
+    Invoke-Tool "esptool merge-bin ($($b.env))" $Esptool @(
+        '--chip', $b.chip, 'merge-bin', '-o', $full,
+        '--flash-mode', 'dio', '--flash-freq', $b.freq, '--flash-size', $b.size,
+        $b.boot, (Join-Path $build 'bootloader.bin'),
+        '0x8000', (Join-Path $build 'partitions.bin'),
+        '0xe000', $BootApp0,
+        '0x10000', (Join-Path $build 'firmware.bin'))
     Copy-Item -LiteralPath (Join-Path $build 'firmware.bin') `
         -Destination (Join-Path $kit "firmware\wdghud-$($b.name)-UPDATE-flash-at-0x10000.bin")
 }
@@ -124,10 +134,23 @@ try {
         $rel = (Resolve-Path -LiteralPath $_.FullName -Relative).TrimStart('.', '\').Replace('\', '/')
         "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $rel"
     }
-    $sums | Set-Content -LiteralPath 'SHA256SUMS.txt' -Encoding ascii
+    # LF line endings so `sha256sum -c` works on Linux/macOS/Git Bash too.
+    [IO.File]::WriteAllText((Join-Path $kit 'SHA256SUMS.txt'), (($sums -join "`n") + "`n"))
 } finally { Pop-Location }
 
-Compress-Archive -Path (Join-Path $kit '*') -DestinationPath $zip
+# Entry names with forward slashes: Windows PowerShell's Compress-Archive and
+# ZipFile.CreateFromDirectory write backslashes, which phones and macOS show
+# as part of the file name instead of a folder.
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
+try {
+    foreach ($file in Get-ChildItem -LiteralPath $kit -Recurse -File | Sort-Object FullName) {
+        $entry = $file.FullName.Substring($kit.Length).TrimStart([char]92).Replace([char]92, [char]47)
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $archive, $file.FullName, $entry, [IO.Compression.CompressionLevel]::Optimal) | Out-Null
+    }
+} finally { $archive.Dispose() }
 Write-Host ""
 Write-Host "Kit folder: $kit"
 Write-Host "Kit zip:    $zip"
