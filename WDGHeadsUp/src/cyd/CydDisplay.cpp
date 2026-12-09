@@ -410,14 +410,13 @@ uint16_t lossColor(uint8_t level) {
     default: return 0;
   }
 }
-// Down-pointing triangle where the phone's watch view puts it: top-left on
-// the 3x3 (above the total), bottom-right on the 5x5.
+// Down-pointing triangle in the top-left corner of the tile on both grids
+// (H8.50: the 5x5 had it bottom-right).
 void drawLossMarker(int x, int y, int tileSize, uint8_t level) {
   if (!level) return;
   const bool big = tileSize > 60;
   const int w = big ? 9 : 7, h = big ? 7 : 6;
-  const int left = big ? x + 4 : x + tileSize - w - 4;  // inside the 3 px border
-  const int top = big ? y + 4 : y + tileSize - h - 4;
+  const int left = x + 4, top = y + 4;  // inside the 3 px border
   gfx->fillTriangle(left, top, left + w - 1, top, left + (w - 1) / 2, top + h - 1,
                     lossColor(level));
 }
@@ -504,11 +503,8 @@ void draw5x5Tile(int slot) {
   char total[18];
   snprintf(total, sizeof(total), "%d", data.total);
   textCentered(x + kGrid5Tile / 2, y + 18, total, 1, WHITE);  // one size: 5x5 fits 6 digits
-  if (slot == 12) {  // you are here: magenta brackets inside the center tile
-    const int l = x + 5, r = x + kGrid5Tile - 6, t = y + 5, b = y + kGrid5Tile - 6;
-    gfx->drawFastHLine(l, t, 5, ACCENT); gfx->drawFastVLine(l, t, 5, ACCENT);
-    gfx->drawFastHLine(r - 4, b, 5, ACCENT); gfx->drawFastVLine(r, b - 4, 5, ACCENT);
-  }
+  if (slot == 12)  // you are here: a magenta bar along the foot of the center tile
+    gfx->fillRect(x + kGrid5Tile / 2 - 7, y + kGrid5Tile - 7, 14, 2, ACCENT);
   drawLossMarker(x, y, kGrid5Tile, lossLevelForSlot(slot, 5));
 }
 
