@@ -40,7 +40,8 @@ namespace {
 constexpr uint16_t BG = 0x0000, PANEL = 0x1082, WHITE = 0xFFFF;
 constexpr uint16_t GREY = 0x8410, RED_AP = 0xF800, ORANGE_AP = 0xFD20;
 constexpr uint16_t YELLOW_AP = 0xFFE0, CYAN_AP = 0x07FF, GREEN_OK = 0x07E0;
-constexpr uint16_t MAGENTA = 0xFA5F;
+// H8.46 cyberpunk theme: neon cyan with a hot magenta accent, faint scanlines.
+constexpr uint16_t ACCENT = 0xF81F, SCAN = 0x0844;
 // H8.43: labels and rules in the HUD's cyan family instead of mid grey.
 constexpr uint16_t LABEL = 0x8EFF, RULE = 0x2B2F;
 
@@ -267,33 +268,129 @@ uint8_t fitSize(const char* s, int width, uint8_t largest = 3) {
   return 1;
 }
 
+// RGB565 at [percent] brightness: a dark tint of a color for panels and glows.
+uint16_t dimColor(uint16_t c, int percent) {
+  const int r = ((c >> 11) & 31) * percent / 100, g = ((c >> 5) & 63) * percent / 100,
+            b = (c & 31) * percent / 100;
+  return static_cast<uint16_t>((r << 11) | (g << 5) | b);
+}
+
+// ---------------------------------------------------------------- H8.46 theme
+// Black with a faint scanline on every third row, like an old CRT. Every
+// clear goes through clearArea so partial repaints keep the lines aligned.
+void scanlines(int x, int y, int w, int h) {
+  for (int row = y + (3 - y % 3) % 3; row < y + h; row += 3) gfx->drawFastHLine(x, row, w, SCAN);
+}
+void clearArea(int x, int y, int w, int h) {
+  gfx->fillRect(x, y, w, h, BG);
+  scanlines(x, y, w, h);
+}
+
+// Chamfered box: the top-right and bottom-left corners cut at 45 degrees.
+void chamferOutline(int x, int y, int w, int h, int c, uint16_t color) {
+  gfx->drawFastHLine(x, y, w - c, color);
+  gfx->drawLine(x + w - 1 - c, y, x + w - 1, y + c, color);
+  gfx->drawFastVLine(x + w - 1, y + c, h - c, color);
+  gfx->drawFastHLine(x + c, y + h - 1, w - c, color);
+  gfx->drawLine(x, y + h - 1 - c, x + c, y + h - 1, color);
+  gfx->drawFastVLine(x, y, h - c, color);
+}
+void chamferFill(int x, int y, int w, int h, int c, uint16_t color) {
+  gfx->fillRect(x, y + c, w, h - 2 * c, color);
+  for (int i = 0; i < c; ++i) {
+    gfx->drawFastHLine(x, y + i, w - c + i, color);
+    gfx->drawFastHLine(x + c - i, y + h - 1 - i, w - c + i, color);
+  }
+}
+// Neon frame: a dark tinted body, a two-pixel bright edge and a dim inner glow.
+void neonPanel(int x, int y, int w, int h, int c, uint16_t color, int tint = 14) {
+  chamferFill(x, y, w, h, c, dimColor(color, tint));
+  chamferOutline(x, y, w, h, c, color);
+  chamferOutline(x + 1, y + 1, w - 2, h - 2, c, color);
+  chamferOutline(x + 2, y + 2, w - 4, h - 4, c, dimColor(color, 40));
+}
+// The cut top-right corner filled in: a small colored flag.
+void cornerFlag(int x, int y, int w, int c, uint16_t color) {
+  gfx->fillTriangle(x + w - 1 - c, y, x + w - 1, y, x + w - 1, y + c, color);
+}
+// A label sitting on a frame's top edge, like a fieldset legend.
+void legend(int x, int y, const char* text, uint16_t color) {
+  gfx->fillRect(x - 3, y - 4, textWidth(text, 1) + 6, 9, BG);
+  textAt(x, y - 3, text, 1, color);
+}
+// Chromatic split: magenta a pixel left, cyan a pixel right, the text on top.
+void glitchText(int x, int y, const char* s, uint8_t size, uint16_t color) {
+  const int o = size >= 3 ? 2 : 1;
+  textAt(x - o, y, s, size, ACCENT);
+  textAt(x + o, y, s, size, CYAN_AP);
+  textAt(x, y, s, size, color);
+}
+void glitchCentered(int cx, int y, const char* s, uint8_t size, uint16_t color) {
+  glitchText(cx - textWidth(s, size) / 2, y, s, size, color);
+}
+// Diagonal warning stripes in a w x h strip.
+void hazardStripes(int x, int y, int w, int h, uint16_t color) {
+  gfx->startWrite();
+  for (int r = 0; r < h; ++r)
+    for (int c = 0; c < w; ++c)
+      gfx->writePixel(x + c, y + r, ((c + r) / 3) % 2 ? BG : color);
+  gfx->endWrite();
+}
+
 void drawButton(int x, int y, int w, int h, const char* label, bool selected = false) {
-  gfx->fillRoundRect(x, y, w, h, 6, CYAN_AP);
-  if (!selected) gfx->fillRoundRect(x + 2, y + 2, w - 4, h - 4, 5, BG);
+  gfx->fillRect(x, y, w, h, BG);
+  if (selected) {
+    chamferFill(x, y, w, h, 7, CYAN_AP);
+  } else {
+    neonPanel(x, y, w, h, 7, CYAN_AP, 10);
+    gfx->fillRect(x + 5, y + h - 6, 3, 3, ACCENT);  // small magenta status pip
+  }
   const uint8_t size = fitSize(label, w - 8, 2);
   textCentered(x + w / 2, y + (h - 8 * size) / 2, label, size, selected ? BG : WHITE);
 }
 
+// Slanted cyan title tab, magenta slashes, a tick-marked rule underneath.
 void drawPageHeader(const char* title, bool back = true) {
-  gfx->fillScreen(BG);
-  textAt(6, 6, title, 2, CYAN_AP);
+  clearArea(0, 0, kWidth, kHeight);
+  const int tabW = textWidth(title, 2) + 20;
+  for (int r = 0; r < 26; ++r) gfx->drawFastHLine(0, 2 + r, tabW + (25 - r) / 2, CYAN_AP);
+  textAt(8, 8, title, 2, BG);
+  for (int k = 0; k < 3; ++k)
+    for (int t = 0; t < 2; ++t)
+      gfx->drawLine(tabW + 20 + k * 7 + t, 27, tabW + 32 + k * 7 + t, 3, ACCENT);
+  gfx->drawFastHLine(0, 31, kWidth, CYAN_AP);
+  gfx->drawFastHLine(0, 32, kWidth, dimColor(CYAN_AP, 35));
+  for (int x = tabW + 60; x < kWidth; x += 8) gfx->drawFastVLine(x, 28, 3, dimColor(CYAN_AP, 50));
   if (back) drawButton(kBackX, kBackY, kBackW, kBackH, "BACK");
-  gfx->drawFastHLine(4, 34, kWidth - 8, RULE);
 }
 
 // ---------------------------------------------------------------- grid tiles
+// Corner cut of a grid tile; the hardest-tier flag fills it on the 3x3.
+int tileCut(int size) { return size > 60 ? 10 : 6; }
 void tileFrame(int x, int y, int size, uint16_t edge) {
-  edge = vivid(edge);  // H8.45: gang borders in full color, three pixels wide
-  gfx->fillRect(x, y, size, size, PANEL);
-  gfx->drawRoundRect(x, y, size, size, 4, edge);
-  gfx->drawRoundRect(x + 1, y + 1, size - 2, size - 2, 3, edge);
-  gfx->drawRoundRect(x + 2, y + 2, size - 4, size - 4, 2, edge);
+  // H8.45 vivid gang color; H8.46 chamfered neon frame on a tint of it.
+  edge = vivid(edge);
+  clearArea(x, y, size, size);
+  neonPanel(x, y, size, size, tileCut(size), edge, 16);
 }
+// No data: dim yellow hazard hatching behind the question mark.
 void unknownTile(int x, int y, int size) {
-  tileFrame(x, y, size, GREY);
+  clearArea(x, y, size, size);
+  const uint16_t hatch = dimColor(YELLOW_AP, 22);
+  for (int d = 6; d < 2 * size - 2; d += 9) {
+    const int x0 = x + min(d, size - 1), y0 = y + max(0, d - (size - 1));
+    const int x1 = x + max(0, d - (size - 1)), y1 = y + min(d, size - 1);
+    gfx->drawLine(x0, y0, x1, y1, hatch);
+  }
+  chamferOutline(x, y, size, size, tileCut(size), dimColor(YELLOW_AP, 60));
   const uint8_t q = size > 60 ? 3 : 2;
-  textCentered(x + size / 2, y + size / 2 - 4 * q - (size > 60 ? 6 : 2), "?", q, YELLOW_AP);
-  if (size > 60) textCentered(x + size / 2, y + size - 18, "UNKNOWN", 1, YELLOW_AP);
+  const int qy = y + size / 2 - 4 * q - (size > 60 ? 6 : 2);
+  gfx->fillRect(x + size / 2 - 3 * q - 2, qy - 2, 6 * q + 4, 8 * q + 4, BG);
+  textCentered(x + size / 2, qy, "?", q, YELLOW_AP);
+  if (size > 60) {
+    gfx->fillRect(x + size / 2 - 23, y + size - 20, 46, 11, BG);
+    textCentered(x + size / 2, y + size - 18, "NO DATA", 1, YELLOW_AP);
+  }
 }
 
 // WDGWars my-losses marker for a grid slot (0 none .. 4 red), looked up by
@@ -304,13 +401,6 @@ uint8_t lossLevelForSlot(int slot, int side) {
   const int half = side / 2;
   return lossLevelAt(north + half - slot / side, east + slot % side - half);
 }
-// RGB565 at [percent] brightness: a dark tint of a gang color for its banner.
-uint16_t dimColor(uint16_t c, int percent) {
-  const int r = ((c >> 11) & 31) * percent / 100, g = ((c >> 5) & 63) * percent / 100,
-            b = (c & 31) * percent / 100;
-  return static_cast<uint16_t>((r << 11) | (g << 5) | b);
-}
-
 uint16_t lossColor(uint8_t level) {
   // Same colors as the phone HUD: grey 25+, yellow 50+, orange 100+, red 500+.
   switch (level) {
@@ -382,7 +472,7 @@ void draw3x3Tile(int index) {
   int hardest = 0;
   for (int tier = 1; tier <= 10; ++tier)
     if (liveTierCounts[index][tier] > 0) hardest = tier;
-  if (hardest) gfx->fillRect(x + kGrid3Tile - 9, y + 4, 5, 5, tierColor(hardest));
+  if (hardest) cornerFlag(x, y, kGrid3Tile, tileCut(kGrid3Tile), tierColor(hardest));
 
   // One size per line type on every tile, whatever the digit count: totals
   // large (six digits still fit in 72 px), tier lines small.
@@ -419,7 +509,11 @@ void draw5x5Tile(int slot) {
   } else {
     textCentered(x + kGrid5Tile / 2, y + 28, "EMPTY", 1, LABEL);
   }
-  if (slot == 12) gfx->fillRect(x + kGrid5Tile / 2 - 5, y + kGrid5Tile - 5, 10, 2, CYAN_AP);
+  if (slot == 12) {  // you are here: magenta brackets inside the center tile
+    const int l = x + 5, r = x + kGrid5Tile - 6, t = y + 5, b = y + kGrid5Tile - 6;
+    gfx->drawFastHLine(l, t, 5, ACCENT); gfx->drawFastVLine(l, t, 5, ACCENT);
+    gfx->drawFastHLine(r - 4, b, 5, ACCENT); gfx->drawFastVLine(r, b - 4, 5, ACCENT);
+  }
   drawLossMarker(x, y, kGrid5Tile, lossLevelForSlot(slot, 5));
 }
 
@@ -478,7 +572,7 @@ void drawLinkState() {
   const uint16_t gpsColor = age == UINT32_MAX ? GREY : age <= 30000UL ? GREEN_OK
                           : age <= 120000UL ? ORANGE_AP : RED_AP;
   const uint16_t bleColor = bleIsConnected() ? GREEN_OK : RED_AP;
-  gfx->fillRect(kSideX, 16, kSideW, 12, BG);
+  clearArea(kSideX, 16, kSideW, 12);
   gfx->fillRect(kSideX + 2, 18, 7, 7, gpsColor);
   textAt(kSideX + 12, 18, "GPS", 1, gpsColor);
   gfx->fillRect(kSideX + 40, 18, 7, 7, bleColor);
@@ -486,7 +580,7 @@ void drawLinkState() {
 }
 
 void drawSideClock() {
-  gfx->fillRect(kSideX, 52, kSideW, 18, BG);
+  clearArea(kSideX, 52, kSideW, 18);
   uint8_t h = 0, m = 0;
   char digits[6];
   const bool valid = readClock(h, m);
@@ -498,7 +592,13 @@ void drawSideClock() {
 void drawHeadingArrow() {
   // Course-over-ground in eight octants; the grid itself stays north-up.
   constexpr int cx = kSideX + kSideW / 2, cy = 88, r = 11;
-  gfx->fillRect(cx - 14, cy - 14, 29, 29, BG);
+  clearArea(cx - 14, cy - 14, 29, 29);
+  // Compass ring: dim cyan with a magenta north tick.
+  gfx->drawCircle(cx, cy, 13, dimColor(CYAN_AP, 35));
+  gfx->drawFastVLine(cx, cy - 14, 3, ACCENT);
+  gfx->drawFastVLine(cx, cy + 12, 3, dimColor(CYAN_AP, 60));
+  gfx->drawFastHLine(cx - 14, cy, 3, dimColor(CYAN_AP, 60));
+  gfx->drawFastHLine(cx + 12, cy, 3, dimColor(CYAN_AP, 60));
   const float angle = displayedHeading * 0.785398f;  // 45 degrees
   const float sx = sinf(angle), sy = -cosf(angle);
   const int tipX = cx + static_cast<int>(lroundf(sx * r));
@@ -511,7 +611,7 @@ void drawHeadingArrow() {
 }
 
 void drawPaletteGuide() {
-  for (int i = 0; i < 10; ++i) gfx->fillRect(kSideX + 1 + i * 7 + (i > 4 ? 1 : 0), 108, 6, 6, tierColor(i + 1));
+  for (int i = 0; i < 10; ++i) gfx->fillRect(kSideX + 1 + i * 7 + (i > 4 ? 1 : 0), 108, 6, 4, tierColor(i + 1));
 }
 
 // One status line plus a progress bar, under the GPS/BLE line.
@@ -548,23 +648,28 @@ void drawHudStatus(bool force) {
   statusText(text, progress);
   if (!force && strcmp(text, renderedStatus) == 0 && progress == renderedProgress) return;
   if (force || strcmp(text, renderedStatus) != 0) {
-    gfx->fillRect(kSideX, 32, kSideW, 10, BG);
+    clearArea(kSideX, 32, kSideW, 10);
     const uint16_t color = hudStatus == HudStatus::Complete ? 0x4E4E
                          : hudStatus == HudStatus::Idle ? LABEL : CYAN_AP;
     textCentered(kSideX + kSideW / 2, 33, text, 1, color);
   }
-  gfx->fillRect(kSideX + 2, 44, kSideW - 4, 3, BG);
-  if (progress >= 0) {
-    gfx->fillRect(kSideX + 2, 44, kSideW - 4, 3, 0x18C3);
-    gfx->fillRect(kSideX + 2, 44, (kSideW - 4) * progress / 100, 3, CYAN_AP);
+  clearArea(kSideX + 2, 44, kSideW - 4, 4);
+  if (progress >= 0) {  // twelve segments
+    const int lit = progress * 12 / 100;
+    for (int i = 0; i < 12; ++i)
+      gfx->fillRect(kSideX + 2 + i * 6, 44, 5, 4, i < lit ? CYAN_AP : dimColor(CYAN_AP, 20));
   }
   snprintf(renderedStatus, sizeof(renderedStatus), "%s", text);
   renderedProgress = progress;
 }
 
 void drawSidePanel() {
-  gfx->fillRect(kSideX - 2, 0, kWidth - kSideX + 2, kHeight, BG);
-  textCentered(kSideX + kSideW / 2, 3, "WDG//HUD", 1, CYAN_AP);
+  clearArea(kSideX - 2, 0, kWidth - kSideX + 2, kHeight);
+  // Neon divider between the grid and the panel, brighter at both ends.
+  gfx->drawFastVLine(kSideX - 2, 0, kHeight, dimColor(CYAN_AP, 30));
+  gfx->drawFastVLine(kSideX - 2, 0, 14, CYAN_AP);
+  gfx->drawFastVLine(kSideX - 2, kHeight - 14, 14, CYAN_AP);
+  glitchCentered(kSideX + kSideW / 2, 3, "WDG//HUD", 1, WHITE);
   drawLinkState();
   drawHudStatus(true);
   drawSideClock();
@@ -578,7 +683,7 @@ void drawSidePanel() {
 
 // ---------------------------------------------------------------- screens
 void draw3x3Screen() {
-  gfx->fillRect(0, 0, kSideX - 2, kHeight, BG);
+  clearArea(0, 0, kSideX - 2, kHeight);
   for (int slot = 0; slot < 9; ++slot) {
     if (viewportDisplayActive()) drawViewportTile(slot);
     else draw3x3Tile(slot);
@@ -590,7 +695,7 @@ void draw3x3Screen() {
 }
 
 void draw5x5Screen() {
-  gfx->fillRect(0, 0, kSideX - 2, kHeight, BG);
+  clearArea(0, 0, kSideX - 2, kHeight);
   for (int slot = 0; slot < 25; ++slot) {
     draw5x5Tile(slot);
     signature5x5[slot] = fingerprint5x5(slot);
@@ -604,17 +709,16 @@ void draw5x5Screen() {
 void drawLossPanel(const wdg::LossDetail& loss, uint16_t color, int top) {
   constexpr int x = 4, w = kWidth - 8;
   const int h = kHeight - 2 - top;
-  gfx->fillRoundRect(x, top, w, h, 6, dimColor(color, 18));
-  gfx->drawRoundRect(x, top, w, h, 6, color);
-  gfx->fillRoundRect(x, top, 5, h, 2, color);
+  neonPanel(x, top, w, h, 8, color, 16);
+  hazardStripes(x + 3, top + 3, 7, h - 11, color);  // H8.46 warning stripes
 
   // Line 1: LOST // -61 AP, flips on the right.
   char line[64];
   snprintf(line, sizeof(line), "%s // -%ld AP", loss.lost ? "LOST" : "SKIRMISH",
            static_cast<long>(loss.apsLost));
-  textAt(x + 12, top + 6, line, 2, color);
+  textAt(x + 16, top + 6, line, 2, color);
   snprintf(line, sizeof(line), "%ld FLIP%s", static_cast<long>(loss.flips), loss.flips == 1 ? "" : "S");
-  textAt(x + w - 8 - textWidth(line, 1), top + 10, line, 1, LABEL);
+  textAt(x + w - 14 - textWidth(line, 1), top + 14, line, 1, LABEL);
 
   // Line 2: BY <attacker> in the attacker's gang color.
   int y = top + 27;
@@ -622,8 +726,8 @@ void drawLossPanel(const wdg::LossDetail& loss, uint16_t color, int top) {
     const uint16_t attackerColor =
         loss.attackerColor >= 0 ? static_cast<uint16_t>(loss.attackerColor) : WHITE;
     const uint8_t size = fitSize(loss.attacker, w - 48, 2);
-    textAt(x + 12, y + (size == 2 ? 4 : 0), "BY", 1, LABEL);
-    textAt(x + 30, y, loss.attacker, size, attackerColor);
+    textAt(x + 16, y + (size == 2 ? 4 : 0), "BY", 1, LABEL);
+    textAt(x + 34, y, loss.attacker, size, attackerColor);
     y += size * 8 + 4;
   }
 
@@ -635,13 +739,13 @@ void drawLossPanel(const wdg::LossDetail& loss, uint16_t color, int top) {
   }
   if (loss.lost) {
     snprintf(line, sizeof(line), "HELD BY %s (%ld AP)", loss.owner, static_cast<long>(loss.ownerAps));
-    const int room = w - 24 - (when[0] ? textWidth(when, 1) + 10 : 0);
+    const int room = w - 28 - (when[0] ? textWidth(when, 1) + 10 : 0);
     if (textWidth(line, 1) > room) line[max(0, room / 6)] = '\0';
-    textAt(x + 12, y, line, 1, WHITE);
+    textAt(x + 16, y, line, 1, WHITE);
   } else {
-    textAt(x + 12, y, "STILL OURS - UNDER ATTACK", 1, WHITE);
+    textAt(x + 16, y, "STILL OURS - UNDER ATTACK", 1, WHITE);
   }
-  if (when[0]) textAt(x + w - 8 - textWidth(when, 1), y, when, 1, LABEL);
+  if (when[0]) textAt(x + w - 10 - textWidth(when, 1), y, when, 1, LABEL);
 }
 
 void drawDetailScreen() {
@@ -696,9 +800,9 @@ void drawDetailScreen() {
   const int lineH = layout.textSize * 8 + 3;
   constexpr int bannerY = 38;
   const int bannerH = (line2[0] ? 2 : 1) * lineH + 9;
-  gfx->fillRoundRect(4, bannerY, kWidth - 8, bannerH, 6, dimColor(gangColor, 22));
-  gfx->drawRoundRect(4, bannerY, kWidth - 8, bannerH, 6, gangColor);
-  gfx->fillRoundRect(4, bannerY, 5, bannerH, 2, gangColor);
+  neonPanel(4, bannerY, kWidth - 8, bannerH, 8, gangColor, 20);
+  cornerFlag(4, bannerY, kWidth - 8, 8, gangColor);
+  legend(14, bannerY, "OWNER", LABEL);
   textCentered(kWidth / 2, bannerY + 6, line1, layout.textSize, gangColor);
   if (line2[0]) textCentered(kWidth / 2, bannerY + 6 + lineH, line2, layout.textSize, gangColor);
 
@@ -718,6 +822,7 @@ void drawDetailScreen() {
   textAt(maxX, statY, label, 2, maxTier ? tierColor(maxTier) : LABEL);
   const int listTop = statY + 22;
   gfx->drawFastHLine(4, listTop - 3, kWidth - 8, RULE);
+  for (int x = 4; x < kWidth - 4; x += 16) gfx->drawFastVLine(x, listTop - 5, 2, RULE);
 
   // All populated tiers in two columns of five: "T3 L21-30" left, the AP count
   // right-aligned. Rows shrink to fit above the loss panel.
@@ -731,6 +836,8 @@ void drawDetailScreen() {
     const int rows = min(5, tierCount > 5 ? 5 : tierCount);
     const int pitch = min(26, (listBottom - listTop) / max(rows, 1));
     const uint8_t countSize = pitch >= 18 ? 2 : 1;
+    int32_t biggest = 1;
+    for (int i = 0; i < tierCount; ++i) biggest = max(biggest, tierCountAt(tierList[i]));
     for (int i = 0; i < tierCount; ++i) {
       const int tier = tierList[i];
       const int col = i / 5, row = i % 5;
@@ -741,10 +848,28 @@ void drawDetailScreen() {
       snprintf(count, sizeof(count), "%ld", static_cast<long>(tierCountAt(tier)));
       textAt(x, y + (countSize == 2 ? 4 : 0), range, 1, tierColor(tier));
       textAt(x + 140 - textWidth(count, countSize), y, count, countSize, tierColor(tier));
+      // H8.46: a bar under each row, its share of the biggest tier.
+      const int barY = y + (countSize == 2 ? 18 : 10);
+      if (pitch >= 13 && barY + 2 < listBottom) {
+        gfx->fillRect(x, barY, 140, 2, dimColor(tierColor(tier), 25));
+        const int len = max(3, static_cast<int>(140LL * tierCountAt(tier) / biggest));
+        gfx->fillRect(x, barY, len, 2, tierColor(tier));
+      }
     }
     if (tierCount > 5) gfx->drawFastVLine(kWidth / 2, listTop - 1, rows * pitch - 2, RULE);
   }
   if (hasLoss) drawLossPanel(loss, lossTint, lossTop);
+}
+
+// H8.46: one stat in a chamfered cell, label top-left, value below, colored
+// corner flag. Operator and Gang share the 2x2 grid of these.
+void drawStatCell(int col, int row, const char* label, const char* value, uint16_t color) {
+  constexpr int w = 154, h = 42;
+  const int x = col ? kWidth - 4 - w : 4, y = 146 + row * 47;
+  neonPanel(x, y, w, h, 8, dimColor(color, 70), 10);
+  cornerFlag(x, y, w, 8, color);
+  textAt(x + 10, y + 7, label, 1, LABEL);
+  textAt(x + 10, y + 19, value, fitSize(value, w - 20, 2), color);
 }
 
 void drawCardScreen() {
@@ -756,11 +881,14 @@ void drawCardScreen() {
     snprintf(clockText, sizeof(clockText), "%02u:%02u", h, m);
     textAt(kWidth - 8 - textWidth(clockText, 2), 6, clockText, 2, CYAN_AP);
   }
-  if (strcmp(activityRank, "--") != 0 && activityRank[0])
-    textCentered(kWidth / 2, 40, activityRank, 1, 0x7CD6);
+  if (strcmp(activityRank, "--") != 0 && activityRank[0]) {  // magenta chip
+    const int w = textWidth(activityRank, 1) + 14;
+    chamferOutline(kWidth / 2 - w / 2, 37, w, 12, 4, ACCENT);
+    textCentered(kWidth / 2, 39, activityRank, 1, ACCENT);
+  }
 
   const char* callsign = operatorProfile.valid ? operatorProfile.username : "--";
-  textCentered(kWidth / 2, 52, callsign, fitSize(callsign, kWidth - 16), WHITE);
+  glitchCentered(kWidth / 2, 52, callsign, fitSize(callsign, kWidth - 16), WHITE);
 
   const char* gang = operatorProfile.valid ? operatorProfile.gang : "--";
   const wdg::GangNameLayout layout = wdg::layoutGangName(gang, 25, 51);
@@ -771,9 +899,9 @@ void drawCardScreen() {
   const int gangTextH = (line2[0] ? 2 : 1) * (layout.textSize * 8) + (line2[0] ? 3 : 0);
   // H8.45: in the gang's own color once GANG has loaded it.
   const uint16_t gangColor = teamScreen.valid ? vivid(teamScreen.teamColor) : CYAN_AP;
-  gfx->fillRoundRect(4, kOperatorGangY, kWidth - 8, kOperatorGangH, 6, dimColor(gangColor, 22));
-  gfx->drawRoundRect(4, kOperatorGangY, kWidth - 8, kOperatorGangH, 6, gangColor);
-  gfx->drawRoundRect(5, kOperatorGangY + 1, kWidth - 10, kOperatorGangH - 2, 5, gangColor);
+  neonPanel(4, kOperatorGangY, kWidth - 8, kOperatorGangH, 10, gangColor, 20);
+  cornerFlag(4, kOperatorGangY, kWidth - 8, 10, gangColor);
+  legend(14, kOperatorGangY, "GANG >>", LABEL);
   const int gangY = kOperatorGangY + (kOperatorGangH - gangTextH) / 2;
   textCentered(kWidth / 2, gangY, line1, layout.textSize, gangColor);
   if (line2[0]) textCentered(kWidth / 2, gangY + layout.textSize * 8 + 3, line2,
@@ -782,7 +910,9 @@ void drawCardScreen() {
   const char* state = operatorProfile.valid ? "WDGWARS // SYNCED"
                     : operatorProfile.refreshing ? "UPDATING PROFILE"
                     : operatorProfile.failed ? "UPDATE UNAVAILABLE" : "AWAITING PROFILE";
-  textCentered(kWidth / 2, 130, state, 1,
+  char stateLine[40];
+  snprintf(stateLine, sizeof(stateLine), "> %s", state);
+  textCentered(kWidth / 2, 131, stateLine, 1,
                operatorProfile.failed && !operatorProfile.valid ? YELLOW_AP : LABEL);
 
   char wifi[20], ble[20], total[20], badges[20];
@@ -794,13 +924,10 @@ void drawCardScreen() {
   } else {
     strcpy(wifi, "--"); strcpy(ble, "--"); strcpy(total, "--"); strcpy(badges, "--");
   }
-  struct Stat { const char* label; const char* value; uint16_t color; int cx; int y; };
-  const Stat stats[4] = {{"WI-FI", wifi, CYAN_AP, 80, 150}, {"BLE", ble, 0xFA36, 240, 150},
-                         {"TOTAL", total, WHITE, 80, 196}, {"BADGES", badges, GREEN_OK, 240, 196}};
-  for (const auto& s : stats) {
-    textCentered(s.cx, s.y, s.label, 1, LABEL);
-    textCentered(s.cx, s.y + 11, s.value, fitSize(s.value, 150, 2), s.color);
-  }
+  drawStatCell(0, 0, "WI-FI", wifi, CYAN_AP);
+  drawStatCell(1, 0, "BLE", ble, 0xFA36);
+  drawStatCell(0, 1, "TOTAL", total, WHITE);
+  drawStatCell(1, 1, "BADGES", badges, GREEN_OK);
 }
 
 constexpr uint16_t BLE_PINK = 0xFA36, GOLD = 0xFEA0;
@@ -827,13 +954,17 @@ void drawTeamScreen() {
   const int lineH = layout.textSize * 8 + 3;
   const int nameH = (line2[0] ? 2 : 1) * lineH - 3;
   const int nameY = 40 + (38 - nameH) / 2;
+  // H8.46: a dark offset shadow under the name, as a glow.
+  const uint16_t shadow = dimColor(gangColor, 35);
+  textCentered(kWidth / 2 + 2, nameY + 2, line1, layout.textSize, shadow);
+  if (line2[0]) textCentered(kWidth / 2 + 2, nameY + lineH + 2, line2, layout.textSize, shadow);
   textCentered(kWidth / 2, nameY, line1, layout.textSize, gangColor);
   if (line2[0]) textCentered(kWidth / 2, nameY + lineH, line2, layout.textSize, gangColor);
 
   // Where OPERATOR has the gang box: rank and members in a box of the gang's color.
-  gfx->fillRoundRect(4, kOperatorGangY, kWidth - 8, kOperatorGangH, 6, dimColor(gangColor, 22));
-  gfx->drawRoundRect(4, kOperatorGangY, kWidth - 8, kOperatorGangH, 6, gangColor);
-  gfx->drawRoundRect(5, kOperatorGangY + 1, kWidth - 10, kOperatorGangH - 2, 5, gangColor);
+  neonPanel(4, kOperatorGangY, kWidth - 8, kOperatorGangH, 10, gangColor, 20);
+  cornerFlag(4, kOperatorGangY, kWidth - 8, 10, gangColor);
+  legend(14, kOperatorGangY, "ROSTER", LABEL);
   gfx->drawFastVLine(kWidth / 2, kOperatorGangY + 8, kOperatorGangH - 16, gangColor);
   char members[20];
   formatCount(static_cast<uint32_t>(teamScreen.memberCount), members);
@@ -843,7 +974,7 @@ void drawTeamScreen() {
   textCentered(240, labelY, teamScreen.memberCount == 1 ? "MEMBER" : "MEMBERS", 1, LABEL);
   textCentered(240, valueY, members, 2, WHITE);
 
-  textCentered(kWidth / 2, 130, "WDGWARS // GANG TOTALS", 1, LABEL);
+  textCentered(kWidth / 2, 131, "> WDGWARS // GANG TOTALS", 1, LABEL);
 
   char wifi[20], ble[20], total[20], credits[20];
   auto put = [](int32_t v, char (&out)[20]) {
@@ -851,13 +982,10 @@ void drawTeamScreen() {
   };
   put(teamScreen.wifi, wifi); put(teamScreen.ble, ble);
   put(teamScreen.total, total); put(teamScreen.credits, credits);
-  struct Stat { const char* label; const char* value; uint16_t color; int cx; int y; };
-  const Stat stats[4] = {{"WI-FI", wifi, CYAN_AP, 80, 150}, {"BLE", ble, BLE_PINK, 240, 150},
-                         {"TOTAL", total, WHITE, 80, 196}, {"CREDITS", credits, GOLD, 240, 196}};
-  for (const auto& st : stats) {
-    textCentered(st.cx, st.y, st.label, 1, LABEL);
-    textCentered(st.cx, st.y + 11, st.value, fitSize(st.value, 150, 2), st.color);
-  }
+  drawStatCell(0, 0, "WI-FI", wifi, CYAN_AP);
+  drawStatCell(1, 0, "BLE", ble, BLE_PINK);
+  drawStatCell(0, 1, "TOTAL", total, WHITE);
+  drawStatCell(1, 1, "CREDITS", credits, GOLD);
 }
 
 void drawBrightnessChoices() {
@@ -874,9 +1002,9 @@ void drawStaleChoices() {
 }
 void drawSettingsScreen() {
   drawPageHeader("SETTINGS");
-  textAt(10, kBrightnessRowY - 20, "BRIGHTNESS", 2, MAGENTA);
+  textAt(10, kBrightnessRowY - 20, "// BRIGHTNESS", 2, ACCENT);
   drawBrightnessChoices();
-  textAt(10, kStaleRowY - 20, "SECTOR SYNC", 2, MAGENTA);
+  textAt(10, kStaleRowY - 20, "// SECTOR SYNC", 2, ACCENT);
   drawStaleChoices();
   drawButton(kChoiceX[0], kCalibrateY, kChoiceX[2] + kChoiceW - kChoiceX[0], kCalibrateH,
              "CALIBRATE TOUCH");
@@ -972,10 +1100,11 @@ void refreshCachedGridTiles(const Navigation& navigation) {
 }
 
 void drawBlePairingCode(uint32_t code) {
-  gfx->fillScreen(BG);
-  textCentered(kWidth / 2, 40, "BLE PAIRING", 3, CYAN_AP);
+  clearArea(0, 0, kWidth, kHeight);
+  glitchCentered(kWidth / 2, 40, "BLE PAIRING", 3, WHITE);
   char digits[7];
   snprintf(digits, sizeof(digits), "%06lu", static_cast<unsigned long>(code));
+  neonPanel(50, 84, kWidth - 100, 62, 12, CYAN_AP, 12);
   textCentered(kWidth / 2, 96, digits, 5, CYAN_AP);
   textCentered(kWidth / 2, 160, "ENTER ON YOUR PHONE", 2, WHITE);
   textCentered(kWidth / 2, 196, "Only pair when your phone asks", 1, LABEL);
@@ -1126,8 +1255,8 @@ void tickLiveHeading() {
 }
 
 void cyd::drawTouchCalibrationTarget(int x, int y, int step, int total) {
-  gfx->fillScreen(BG);
-  textCentered(kWidth / 2, 80, "TOUCH CALIBRATION", 2, CYAN_AP);
+  clearArea(0, 0, kWidth, kHeight);
+  glitchCentered(kWidth / 2, 80, "TOUCH CALIBRATION", 2, WHITE);
   char line[32];
   snprintf(line, sizeof(line), "PRESS AND HOLD THE + (%d/%d)", step, total);
   textCentered(kWidth / 2, 110, line, 1, WHITE);
