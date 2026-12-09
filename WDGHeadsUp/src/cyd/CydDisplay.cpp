@@ -44,8 +44,23 @@ constexpr uint16_t MAGENTA = 0xFA5F;
 // H8.43: labels and rules in the HUD's cyan family instead of mid grey.
 constexpr uint16_t LABEL = 0x8EFF, RULE = 0x2B2F;
 
-// Same ten AP hardness tier colors as the watch.
-uint16_t tierColor(int tier) {
+// H8.45: a saturated, full-brightness version of a color. Greys (little
+// spread between channels) are returned as they are.
+uint16_t vivid(uint16_t c) {
+  int r = ((c >> 11) & 31) * 255 / 31, g = ((c >> 5) & 63) * 255 / 63, b = (c & 31) * 255 / 31;
+  const int hi = max(r, max(g, b)), lo = min(r, min(g, b));
+  if (hi - lo < 24 || hi == 0) return c;
+  auto boost = [hi](int v) {
+    v = v * 255 / hi;                  // brightest channel to full
+    v = 255 - (255 - v) * 5 / 4;       // push the others away from it
+    return v < 0 ? 0 : v;
+  };
+  r = boost(r); g = boost(g); b = boost(b);
+  return static_cast<uint16_t>(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+}
+
+// The watch's ten AP hardness tier colors, made vivid for the CYD panel.
+uint16_t tierColorBase(int tier) {
   switch (tier) {
     case 1: return 0x7CD6;
     case 2: return 0x06FE;
@@ -60,6 +75,7 @@ uint16_t tierColor(int tier) {
     default: return GREY;
   }
 }
+uint16_t tierColor(int tier) { return tier >= 1 && tier <= 9 ? vivid(tierColorBase(tier)) : tierColorBase(tier); }
 
 Arduino_DataBus* bus = new Arduino_ESP32SPI(kLcdDc, kLcdCs, kLcdSck, kLcdMosi,
                                             kLcdMiso, HSPI);
@@ -267,9 +283,11 @@ void drawPageHeader(const char* title, bool back = true) {
 
 // ---------------------------------------------------------------- grid tiles
 void tileFrame(int x, int y, int size, uint16_t edge) {
+  edge = vivid(edge);  // H8.45: gang borders in full color, three pixels wide
   gfx->fillRect(x, y, size, size, PANEL);
   gfx->drawRoundRect(x, y, size, size, 4, edge);
   gfx->drawRoundRect(x + 1, y + 1, size - 2, size - 2, 3, edge);
+  gfx->drawRoundRect(x + 2, y + 2, size - 4, size - 4, 2, edge);
 }
 void unknownTile(int x, int y, int size) {
   tileFrame(x, y, size, GREY);
@@ -309,8 +327,8 @@ void drawLossMarker(int x, int y, int tileSize, uint8_t level) {
   if (!level) return;
   const bool big = tileSize > 60;
   const int w = big ? 9 : 7, h = big ? 7 : 6;
-  const int left = big ? x + 3 : x + tileSize - w - 3;
-  const int top = big ? y + 3 : y + tileSize - h - 3;
+  const int left = big ? x + 4 : x + tileSize - w - 4;  // inside the 3 px border
+  const int top = big ? y + 4 : y + tileSize - h - 4;
   gfx->fillTriangle(left, top, left + w - 1, top, left + (w - 1) / 2, top + h - 1,
                     lossColor(level));
 }
@@ -364,7 +382,7 @@ void draw3x3Tile(int index) {
   int hardest = 0;
   for (int tier = 1; tier <= 10; ++tier)
     if (liveTierCounts[index][tier] > 0) hardest = tier;
-  if (hardest) gfx->fillRect(x + kGrid3Tile - 8, y + 3, 5, 5, tierColor(hardest));
+  if (hardest) gfx->fillRect(x + kGrid3Tile - 9, y + 4, 5, 5, tierColor(hardest));
 
   // One size per line type on every tile, whatever the digit count: totals
   // large (six digits still fit in 72 px), tier lines small.
@@ -670,7 +688,7 @@ void drawDetailScreen() {
   const char* gang = sector.gangName[0] ? sector.gangName : "UNKNOWN";
   const bool knownGang = sector.gangName[0] && strcmp(sector.gangName, "UNKNOWN") != 0 &&
                          strcmp(sector.gangName, "UNCLAIMED") != 0;
-  const uint16_t gangColor = knownGang ? sector.territoryColor : GREY;
+  const uint16_t gangColor = knownGang ? vivid(sector.territoryColor) : GREY;
   const wdg::GangNameLayout layout = wdg::layoutGangName(gang, 25, 51);
   char line1[97] = {}, line2[97] = {};
   memcpy(line1, gang, layout.line1Len);
@@ -679,6 +697,7 @@ void drawDetailScreen() {
   constexpr int bannerY = 38;
   const int bannerH = (line2[0] ? 2 : 1) * lineH + 9;
   gfx->fillRoundRect(4, bannerY, kWidth - 8, bannerH, 6, dimColor(gangColor, 22));
+  gfx->drawRoundRect(4, bannerY, kWidth - 8, bannerH, 6, gangColor);
   gfx->fillRoundRect(4, bannerY, 5, bannerH, 2, gangColor);
   textCentered(kWidth / 2, bannerY + 6, line1, layout.textSize, gangColor);
   if (line2[0]) textCentered(kWidth / 2, bannerY + 6 + lineH, line2, layout.textSize, gangColor);
@@ -750,11 +769,15 @@ void drawCardScreen() {
   if (layout.twoLines()) memcpy(line2, gang + layout.line2Start, layout.line2Len);
   // The gang name is the way into GANG, so it sits in an outlined box.
   const int gangTextH = (line2[0] ? 2 : 1) * (layout.textSize * 8) + (line2[0] ? 3 : 0);
-  gfx->drawRoundRect(4, kOperatorGangY, kWidth - 8, kOperatorGangH, 6, dimColor(CYAN_AP, 45));
+  // H8.45: in the gang's own color once GANG has loaded it.
+  const uint16_t gangColor = teamScreen.valid ? vivid(teamScreen.teamColor) : CYAN_AP;
+  gfx->fillRoundRect(4, kOperatorGangY, kWidth - 8, kOperatorGangH, 6, dimColor(gangColor, 22));
+  gfx->drawRoundRect(4, kOperatorGangY, kWidth - 8, kOperatorGangH, 6, gangColor);
+  gfx->drawRoundRect(5, kOperatorGangY + 1, kWidth - 10, kOperatorGangH - 2, 5, gangColor);
   const int gangY = kOperatorGangY + (kOperatorGangH - gangTextH) / 2;
-  textCentered(kWidth / 2, gangY, line1, layout.textSize, CYAN_AP);
+  textCentered(kWidth / 2, gangY, line1, layout.textSize, gangColor);
   if (line2[0]) textCentered(kWidth / 2, gangY + layout.textSize * 8 + 3, line2,
-                             layout.textSize, CYAN_AP);
+                             layout.textSize, gangColor);
 
   const char* state = operatorProfile.valid ? "WDGWARS // SYNCED"
                     : operatorProfile.refreshing ? "UPDATING PROFILE"
@@ -782,82 +805,58 @@ void drawCardScreen() {
 
 constexpr uint16_t BLE_PINK = 0xFA36, GOLD = 0xFEA0;
 
-// One stat card: dark panel, colored edge bar, grey label, large value.
-void drawStatCard(int x, int y, int w, int h, const char* label, int32_t value, uint16_t color) {
-  gfx->fillRoundRect(x, y, w, h, 6, PANEL);
-  gfx->fillRoundRect(x, y, 5, h, 2, color);
-  textAt(x + 12, y + 6, label, 1, LABEL);
-  char number[20];
-  if (value < 0) snprintf(number, sizeof(number), "--");
-  else formatCount(static_cast<uint32_t>(value), number);
-  const uint8_t size = fitSize(number, w - 20, 3);
-  textAt(x + 12, y + h - 8 * size - 6, number, size, color);
-}
-
 void drawTeamScreen() {
-  drawPageHeader("GANG", false);  // any tap returns to OPERATOR
+  // H8.45: laid out like OPERATOR. Any tap returns to OPERATOR.
+  drawPageHeader("GANG", false);
   if (teamScreen.noTeam) { textCentered(kWidth / 2, 110, "NO GANG FOUND", 2, YELLOW_AP); return; }
   if (!teamScreen.valid) {
     textCentered(kWidth / 2, 110, teamScreen.failed ? "GANG UNAVAILABLE" : "NO CACHED GANG", 2, LABEL);
     return;
   }
-  const uint16_t gangColor = teamScreen.teamColor;
+  const uint16_t gangColor = vivid(teamScreen.teamColor);
+  char rank[12];
+  if (teamScreen.rank < 0) snprintf(rank, sizeof(rank), "--");
+  else snprintf(rank, sizeof(rank), "#%ld", static_cast<long>(teamScreen.rank));
+  textAt(kWidth - 8 - textWidth(rank, 2), 6, rank, 2, GOLD);
 
-  // Banner in the gang's color: name and member count left, rank badge right.
-  constexpr int bannerY = 40, bannerH = 58, badgeW = 78;
-  gfx->fillRoundRect(4, bannerY, kWidth - 8, bannerH, 8, dimColor(gangColor, 30));
-  gfx->drawRoundRect(4, bannerY, kWidth - 8, bannerH, 8, gangColor);
-  gfx->fillRoundRect(4, bannerY, 7, bannerH, 3, gangColor);
-  const int nameW = kWidth - 8 - badgeW - 22;
-  const wdg::GangNameLayout layout =
-      wdg::layoutGangName(teamScreen.name, nameW / 12, nameW / 6, nameW / 12);
+  // Gang name where OPERATOR has the callsign: large, in the gang's color.
+  const wdg::GangNameLayout layout = wdg::layoutGangName(teamScreen.name, 25, 51);
   char line1[97] = {}, line2[97] = {};
   memcpy(line1, teamScreen.name, layout.line1Len);
   if (layout.twoLines()) memcpy(line2, teamScreen.name + layout.line2Start, layout.line2Len);
   const int lineH = layout.textSize * 8 + 3;
-  const int nameH = (line2[0] ? 2 : 1) * lineH + 11;
-  int y = bannerY + (bannerH - nameH) / 2;
-  textAt(18, y, line1, layout.textSize, WHITE);
-  if (line2[0]) textAt(18, y + lineH, line2, layout.textSize, WHITE);
-  y += (line2[0] ? 2 : 1) * lineH + 1;
-  char members[24];
-  snprintf(members, sizeof(members), "%lu MEMBER%s", static_cast<unsigned long>(teamScreen.memberCount),
-           teamScreen.memberCount == 1 ? "" : "S");
-  textAt(18, y, members, 1, dimColor(WHITE, 75));
+  const int nameH = (line2[0] ? 2 : 1) * lineH - 3;
+  const int nameY = 40 + (38 - nameH) / 2;
+  textCentered(kWidth / 2, nameY, line1, layout.textSize, gangColor);
+  if (line2[0]) textCentered(kWidth / 2, nameY + lineH, line2, layout.textSize, gangColor);
 
-  const int badgeX = kWidth - 8 - badgeW;
-  gfx->fillRoundRect(badgeX, bannerY + 6, badgeW, bannerH - 12, 6, BG);
-  gfx->drawRoundRect(badgeX, bannerY + 6, badgeW, bannerH - 12, 6, GOLD);
-  textCentered(badgeX + badgeW / 2, bannerY + 11, "RANK", 1, GOLD);
-  char rank[12];
-  if (teamScreen.rank < 0) snprintf(rank, sizeof(rank), "--");
-  else snprintf(rank, sizeof(rank), "#%ld", static_cast<long>(teamScreen.rank));
-  const uint8_t rankSize = fitSize(rank, badgeW - 8, 3);
-  textCentered(badgeX + badgeW / 2, bannerY + 22 + (24 - 8 * rankSize) / 2, rank, rankSize, YELLOW_AP);
+  // Where OPERATOR has the gang box: rank and members in a box of the gang's color.
+  gfx->fillRoundRect(4, kOperatorGangY, kWidth - 8, kOperatorGangH, 6, dimColor(gangColor, 22));
+  gfx->drawRoundRect(4, kOperatorGangY, kWidth - 8, kOperatorGangH, 6, gangColor);
+  gfx->drawRoundRect(5, kOperatorGangY + 1, kWidth - 10, kOperatorGangH - 2, 5, gangColor);
+  gfx->drawFastVLine(kWidth / 2, kOperatorGangY + 8, kOperatorGangH - 16, gangColor);
+  char members[20];
+  formatCount(static_cast<uint32_t>(teamScreen.memberCount), members);
+  const int labelY = kOperatorGangY + 6, valueY = kOperatorGangY + 18;
+  textCentered(80, labelY, "RANK", 1, LABEL);
+  textCentered(80, valueY, rank, 2, GOLD);
+  textCentered(240, labelY, teamScreen.memberCount == 1 ? "MEMBER" : "MEMBERS", 1, LABEL);
+  textCentered(240, valueY, members, 2, WHITE);
 
-  // Four stat cards, each in its own color.
-  constexpr int cardW = 154, cardH = 44;
-  drawStatCard(4, 104, cardW, cardH, "WI-FI", teamScreen.wifi, CYAN_AP);
-  drawStatCard(kWidth - 4 - cardW, 104, cardW, cardH, "BLE", teamScreen.ble, BLE_PINK);
-  drawStatCard(4, 152, cardW, cardH, "TOTAL", teamScreen.total, WHITE);
-  drawStatCard(kWidth - 4 - cardW, 152, cardW, cardH, "CREDITS", teamScreen.credits, GOLD);
+  textCentered(kWidth / 2, 130, "WDGWARS // GANG TOTALS", 1, LABEL);
 
-  // Wi-Fi / BLE share of the gang's finds.
-  if (teamScreen.wifi >= 0 && teamScreen.ble >= 0 && teamScreen.wifi + teamScreen.ble > 0) {
-    const int64_t sum = static_cast<int64_t>(teamScreen.wifi) + teamScreen.ble;
-    const int wifiPct = static_cast<int>((static_cast<int64_t>(teamScreen.wifi) * 100 + sum / 2) / sum);
-    char left[16], right[16];
-    snprintf(left, sizeof(left), "WI-FI %d%%", wifiPct);
-    snprintf(right, sizeof(right), "BLE %d%%", 100 - wifiPct);
-    textAt(8, 204, left, 1, CYAN_AP);
-    textAt(kWidth - 8 - textWidth(right, 1), 204, right, 1, BLE_PINK);
-    constexpr int barX = 8, barY = 216, barH = 16;
-    const int barW = kWidth - 16;
-    const int split = static_cast<int>(static_cast<int64_t>(barW) * teamScreen.wifi / sum);
-    gfx->fillRoundRect(barX, barY, barW, barH, 5, BLE_PINK);
-    if (split > 0) gfx->fillRoundRect(barX, barY, max(split, 10), barH, 5, CYAN_AP);
-    if (split > 5 && split < barW - 5) gfx->fillRect(barX + split - 5, barY, 5, barH, CYAN_AP);
-    if (split > 0 && split < barW) gfx->drawFastVLine(barX + split, barY, barH, BG);
+  char wifi[20], ble[20], total[20], credits[20];
+  auto put = [](int32_t v, char (&out)[20]) {
+    if (v < 0) strcpy(out, "--"); else formatCount(static_cast<uint32_t>(v), out);
+  };
+  put(teamScreen.wifi, wifi); put(teamScreen.ble, ble);
+  put(teamScreen.total, total); put(teamScreen.credits, credits);
+  struct Stat { const char* label; const char* value; uint16_t color; int cx; int y; };
+  const Stat stats[4] = {{"WI-FI", wifi, CYAN_AP, 80, 150}, {"BLE", ble, BLE_PINK, 240, 150},
+                         {"TOTAL", total, WHITE, 80, 196}, {"CREDITS", credits, GOLD, 240, 196}};
+  for (const auto& st : stats) {
+    textCentered(st.cx, st.y, st.label, 1, LABEL);
+    textCentered(st.cx, st.y + 11, st.value, fitSize(st.value, 150, 2), st.color);
   }
 }
 
