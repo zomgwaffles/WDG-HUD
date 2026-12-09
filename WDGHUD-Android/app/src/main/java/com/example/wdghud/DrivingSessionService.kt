@@ -73,6 +73,7 @@ class DrivingSessionService : Service() {
     private var watchFullSectorNamesSupported = false
     private var capsSinceMs = 0L
     private var capsProbeAtMs = 0L
+    private var capsProbesSent = 0  // H8.49: CAPS? retries per connection
     private var active = false
     private var activityVisible = true
     private var scanning = false
@@ -941,6 +942,7 @@ class DrivingSessionService : Service() {
                 lossSync.reset()
                 capsSinceMs = now()
                 capsProbeAtMs = capsSinceMs + 500L
+                capsProbesSent = 0
                 lastClockSyncSentAt = 0L  // new GATT connection
                 if (!activityVisible) sendClockIfDue()
             }
@@ -1209,13 +1211,20 @@ class DrivingSessionService : Service() {
                     // G4B: one non-blocking capability query per connection.
                     // Never inject it into an acknowledged BEGIN/CELL/.../END transaction.
                     if (watchCapsState == "PROBING" && now() - capsSinceMs > 2500L) {
-                        watchCapsState = "LEGACY"
-                        log("G4B CAPS timeout; legacy BLE retained")
+                        if (capsProbesSent < WatchCapabilities.MAX_PROBES) {
+                            watchCapsState = "UNKNOWN"
+                            capsProbeAtMs = now() + 300L
+                            log("H8.49 CAPS no answer; asking again ($capsProbesSent/${WatchCapabilities.MAX_PROBES})")
+                        } else {
+                            watchCapsState = "LEGACY"
+                            log("G4B CAPS timeout; legacy BLE retained")
+                        }
                     }
                     if (watchCapsState == "UNKNOWN" && now() >= capsProbeAtMs &&
                         mtu >= 64 && !pendingWrite) {
                         if (send(WatchCapabilities.QUERY)) {
                             watchCapsState = "PROBING"
+                            capsProbesSent++
                             capsSinceMs = now()
                         }
                     }

@@ -3,6 +3,8 @@ package com.example.wdghud
 /** Strict, backwards-compatible watch capability negotiation. */
 internal object WatchCapabilities {
     const val QUERY = "CAPS?"
+    /** H8.49: times CAPS? is asked on one connection before falling back to legacy. */
+    const val MAX_PROBES = 3
     const val BASE_RESPONSE = "CAPS,2,BASE"
     const val ATOMIC_RESPONSE = "CAPS,2,VIEW,ATOMIC"
     const val GANG_RESPONSE = "CAPS,3,VIEW,ATOMIC,GANG"

@@ -1067,7 +1067,11 @@ class MainActivity : ComponentActivity() {
     private var fullNameSyncPending = false
     private val capsHandler = Handler(Looper.getMainLooper())
     private var capsAttempts = 0
-    private val capsProbe = object : Runnable {
+    // H8.49: CAPS? is asked up to WatchCapabilities.MAX_PROBES times per
+    // connection before the link is treated as legacy; one lost reply used to
+    // disable CENTER, the AP cache and loss markers until the next reconnect.
+    private var capsProbesSent = 0
+    private val capsProbe: Runnable = object : Runnable {
         override fun run() {
             if (!ready || watchGatt == null || watchCapsState != "UNKNOWN") return
             if (e3Phase != "idle" || writePending || scanAnnouncePending) {
@@ -1077,8 +1081,15 @@ class MainActivity : ComponentActivity() {
             }
             if (writeCommand(WatchCapabilities.QUERY)) {
                 watchCapsState = "PROBING"
+                capsProbesSent++
                 capsHandler.postDelayed({
-                    if (watchCapsState == "PROBING") {
+                    if (watchCapsState == "PROBING" &&
+                        capsProbesSent < WatchCapabilities.MAX_PROBES) {
+                        watchCapsState = "UNKNOWN"
+                        capsAttempts = 0
+                        Log.i(TAG, "H8.49 CAPS no answer; asking again ($capsProbesSent/${WatchCapabilities.MAX_PROBES})")
+                        capsHandler.postDelayed(capsProbe, 300L)
+                    } else if (watchCapsState == "PROBING") {
                         watchCapsState = "LEGACY"
                         if (fullNameSyncPending) {
                             fullNameSyncPending = false
@@ -1593,6 +1604,7 @@ class MainActivity : ComponentActivity() {
                     lastViewportCenter = null
                     viewportSequence = 0L
                     capsAttempts = 0
+                    capsProbesSent = 0
                     capsHandler.removeCallbacks(capsProbe)
                     capsHandler.postDelayed(capsProbe, 500L)
                     lastClockSyncSentAt = 0L  // new GATT session

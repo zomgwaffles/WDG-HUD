@@ -47,6 +47,30 @@ constexpr const char* COMMAND_UUID = "e4c1a101-7c0d-4f91-a2d4-7a50a9d1b001";
 constexpr const char* RESPONSE_UUID = "e4c1a102-7c0d-4f91-a2d4-7a50a9d1b001";
 
 NimBLECharacteristic* response = nullptr;
+
+// H8.49: onWrite (NimBLE host task) answers a command with setValue + notify
+// while pollBle (loop task) publishes its own messages on the same
+// characteristic. Without this lock a pollBle setValue could land between a
+// reply's setValue and its notify: the phone got the other message twice and
+// never the reply. On the CYD that lost the CAPS answer almost every time
+// (CAPS? also queues CFG:STALE), so the phone fell back to legacy mode and
+// sent neither CENTER nor the loss markers. The wait is bounded so a stuck
+// holder can never wedge either task.
+SemaphoreHandle_t responseLock = nullptr;
+struct ResponseGuard {
+  bool held = false;
+  explicit ResponseGuard(TickType_t wait) {
+    held = responseLock && xSemaphoreTake(responseLock, wait) == pdTRUE;
+  }
+  ~ResponseGuard() { if (held) xSemaphoreGive(responseLock); }
+  ResponseGuard(const ResponseGuard&) = delete;
+  ResponseGuard& operator=(const ResponseGuard&) = delete;
+};
+template <typename T> void publishResponse(const T& value) {
+  ResponseGuard guard(pdMS_TO_TICKS(50));
+  response->setValue(value);
+  response->notify();
+}
 volatile bool connected = false;
 // G5A44: a GATT connection is not trusted until NimBLE confirms encryption,
 // MITM authentication, and a persisted bond. No BLE command is accepted earlier.
@@ -289,6 +313,7 @@ class CommandCallbacks : public NimBLECharacteristicCallbacks {
     const std::string command = characteristic->getValue();
     // Android writes only after enabling BLE notifications.
     profileClientReady = true;
+    ResponseGuard guard(pdMS_TO_TICKS(50));  // H8.49: reply and notify as one unit
     if (command == "CAPS?") {
       staleIntervalToSync = getStaleIntervalMinutes();
       staleIntervalSyncPending = true;
@@ -626,6 +651,7 @@ CommandCallbacks commandCallbacks;
 }
 
 void initializeBle() {
+  if (!responseLock) responseLock = xSemaphoreCreateMutex();
   cellQueue = xQueueCreate(12, sizeof(CellUpdate));
   levelQueue = xQueueCreate(24, sizeof(LevelUpdate));
   rawQueue = xQueueCreate(48, sizeof(RawUpdate));
@@ -709,7 +735,7 @@ void pollBle() {
         reply = "OWNER:OK";
       } else reply = "OWNER:STORAGE";
     }
-    if (response) { response->setValue(reply); response->notify(); }
+    if (response) { publishResponse(reply); }
     return;
   }
   // Publish only after a client has subscribed and completed the secure CAPS
@@ -724,8 +750,7 @@ void pollBle() {
     snprintf(packet, sizeof(packet), "CFG:STALE,%u",
              static_cast<unsigned>(staleIntervalToSync));
     staleIntervalSyncPending = false;
-    response->setValue(packet);
-    response->notify();
+    publishResponse(packet);
     return; // Do not mix with another notify on this loop iteration.
   }
   // Request only while a phone is connected. If opened offline, the request
@@ -735,8 +760,7 @@ void pollBle() {
       !batchActive && !viewportTransaction.active()) {
     profileRequestPending = false;
     profileStage = ProfileStage{};
-    response->setValue("PROFILE:GET");
-    response->notify();
+    publishResponse("PROFILE:GET");
   }
   // Summary requests are notifications, not fake AP sync packets.
   if (teamSummaryRequestPending && wdg::accountScopedStore.sessionReady() &&
@@ -744,14 +768,14 @@ void pollBle() {
       response && !batchActive && !viewportTransaction.active()) {
     teamSummaryRequestPending=false;
     teamStage=TeamStage{};
-    response->setValue("TEAM:GET"); response->notify();
+    publishResponse("TEAM:GET");
   }
   // G5A22: atomic OPERATOR profile delivery; S -> N -> G chunks -> E.
   // Each short chunk has its own ACK; no larger BLE MTU is required.
   ProfilePacket profilePacket{};
   if (profileQueue && xQueueReceive(profileQueue, &profilePacket, 0) == pdTRUE) {
     if (!wdg::accountScopedStore.sessionReady()) {
-      if (response) { response->setValue("PROFILE:OWNER_REQUIRED"); response->notify(); }
+      if (response) { publishResponse("PROFILE:OWNER_REQUIRED"); }
     } else {
     const char* message = profilePacket.value;
     char replyBuffer[32] = {};
@@ -849,14 +873,14 @@ void pollBle() {
       } else reply = "PROFILE:E:STORAGE";
       profileStage = ProfileStage{};
     }
-    if (response) { response->setValue(reply); response->notify(); }
+    if (response) { publishResponse(reply); }
     }
   }
   // Team snapshot/page is staged separately; bad/missing data never affects AP cache.
   TeamPacket teamPacket{};
   if(teamQueue && xQueueReceive(teamQueue,&teamPacket,0)==pdTRUE) {
     if (!wdg::accountScopedStore.sessionReady() || !wdg::accountScopedStore.confirmed()) {
-      if (response) { response->setValue("TEAM:OWNER_REQUIRED"); response->notify(); }
+      if (response) { publishResponse("TEAM:OWNER_REQUIRED"); }
     } else {
     const char* message=teamPacket.value;
     const char* reply="TEAM:INVALID";
@@ -910,7 +934,7 @@ void pollBle() {
                      teamStage.color);
       teamStage=TeamStage{};reply="TEAM:E:OK";
     }
-    if(response){response->setValue(reply);response->notify();}
+    if(response){publishResponse(reply);}
     }
   }
   ClockSync clock{};
@@ -975,7 +999,7 @@ void pollBle() {
         ack = result == wdg::ViewportResult::Ok ? "VEND:OK" : "VEND:REJECT";
       }
       // Existing Android G4B has no viewport sender and is unaffected.
-      if (response) { response->setValue(ack); response->notify(); }
+      if (response) { publishResponse(ack); }
     }
   }
   // Bounded geo-cache command processor. Every ACK is sent only after
@@ -1011,7 +1035,7 @@ void pollBle() {
       } else if (std::strcmp(cmd,"K,A")==0) {
         geoCacheAbort();ack="KA:OK";
       }
-      if (response) {response->setValue(ack);response->notify();}
+      if (response) {publishResponse(ack);}
     }
   }
   if (!cellQueue) return;
@@ -1167,8 +1191,7 @@ void pollBle() {
       viewportDirty = false;
       lastScanProgress = 100; // All validated work is complete; COMPLETE replaces the bar.
       sectorDirty = true; // Exactly one full-screen redraw on successful END.
-      response->setValue("END:OK");
-      response->notify();
+      publishResponse("END:OK");
       persistLastGoodGrid();  // Complete validated sample only; unchanged snapshots are not re-written.
       if (batchGeoTagged) {
         geoCacheFromValidatedGrid(batchCenterNorth,batchCenterEast);
@@ -1183,8 +1206,7 @@ void pollBle() {
       }
       Serial.printf("E4 COMMIT 9 sectors, %d tiers, redraw=1\n", stagedLevels);
     } else {
-      response->setValue("END:INCOMPLETE");
-      response->notify();
+      publishResponse("END:INCOMPLETE");
       Serial.printf("E4 REJECT cells=%03x tiers=%d/%d\n",
                     stagedCellsMask, stagedLevels, expectedLevels);
     }
