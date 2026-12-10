@@ -4,6 +4,9 @@
 #include <SD.h>
 #include <SPI.h>
 #include "sd_diskio.h"
+
+// FATFS disk init (fatfs/src/diskio.h; DSTATUS is a BYTE, 0x01 = STA_NOINIT).
+extern "C" uint8_t ff_disk_initialize(uint8_t pdrv);
 #include <cstring>
 #include "CydStore.h"
 #include "BleTransport.h"
@@ -48,13 +51,17 @@ bool mount() {
   for (uint32_t hz : kSdHz) {
     // Probe the card first so a failure says whether the card answered at
     // all or answered but holds a filesystem we cannot read (e.g. exFAT).
+    // sdcard_init() only registers the drive; ff_disk_initialize() is what
+    // actually talks to the card (H8.61: H8.56 skipped it, so every probe
+    // read CARD_NONE and SD.begin() was never tried).
     const uint8_t probe = sdcard_init(kSdCs, &sdSpi, hz);
     if (probe == 0xFF) continue;
+    const uint8_t status = ff_disk_initialize(probe);
     const sdcard_type_t type = sdcard_type(probe);
     const uint64_t mb = static_cast<uint64_t>(sdcard_num_sectors(probe)) *
                         sdcard_sector_size(probe) / (1024ULL * 1024ULL);
     sdcard_uninit(probe);
-    if (type == CARD_NONE || type == CARD_UNKNOWN) continue;
+    if ((status & 0x01) || type == CARD_NONE || type == CARD_UNKNOWN) continue;  // STA_NOINIT
     answered = true;
     snprintf(mountNote, sizeof(mountNote), "card type %d, %llu MB, at %lu kHz",
              static_cast<int>(type), static_cast<unsigned long long>(mb),
