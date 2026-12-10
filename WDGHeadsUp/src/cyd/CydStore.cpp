@@ -3,6 +3,7 @@
 #include <FS.h>
 #include <SD.h>
 #include <SPI.h>
+#include "sd_diskio.h"
 #include <cstring>
 #include "CydStore.h"
 #include "BleTransport.h"
@@ -16,7 +17,8 @@ namespace cydstore {
 namespace {
 
 constexpr int8_t kSdSck = 18, kSdMiso = 19, kSdMosi = 23, kSdCs = 5;
-constexpr uint32_t kSdHz = 10000000;  // conservative for long CYD traces
+// Tried in order: some cards or long CYD traces only manage slower clocks.
+constexpr uint32_t kSdHz[] = {10000000, 4000000, 1000000};
 constexpr uint32_t kRemountMs = 60000;
 constexpr uint32_t kLossSaveDelayMs = 2000;
 constexpr char kRoot[] = "/wdghud";
@@ -28,6 +30,7 @@ SPIClass sdSpi(VSPI);
 bool mounted = false;
 bool everMounted = false;
 uint32_t lastMountTryMs = 0;
+char mountNote[96] = "";
 
 uint32_t fnv(const uint8_t* data, size_t count) {
   uint32_t h = 2166136261u;
@@ -40,8 +43,35 @@ bool mount() {
   SD.end();
   sdSpi.end();
   sdSpi.begin(kSdSck, kSdMiso, kSdMosi, kSdCs);
-  if (!SD.begin(kSdCs, sdSpi, kSdHz, "/sd", 4, false) || SD.cardType() == CARD_NONE) {
+  bool ok = false;
+  bool answered = false;
+  for (uint32_t hz : kSdHz) {
+    // Probe the card first so a failure says whether the card answered at
+    // all or answered but holds a filesystem we cannot read (e.g. exFAT).
+    const uint8_t probe = sdcard_init(kSdCs, &sdSpi, hz);
+    if (probe == 0xFF) continue;
+    const sdcard_type_t type = sdcard_type(probe);
+    const uint64_t mb = static_cast<uint64_t>(sdcard_num_sectors(probe)) *
+                        sdcard_sector_size(probe) / (1024ULL * 1024ULL);
+    sdcard_uninit(probe);
+    if (type == CARD_NONE || type == CARD_UNKNOWN) continue;
+    answered = true;
+    snprintf(mountNote, sizeof(mountNote), "card type %d, %llu MB, at %lu kHz",
+             static_cast<int>(type), static_cast<unsigned long long>(mb),
+             static_cast<unsigned long>(hz / 1000));
+    if (SD.begin(kSdCs, sdSpi, hz, "/sd", 4, false) && SD.cardType() != CARD_NONE) {
+      ok = true;
+      break;
+    }
     SD.end();
+  }
+  if (!ok) {
+    if (!answered) {
+      snprintf(mountNote, sizeof(mountNote), "card did not answer at any speed (seated? CS 5)");
+    } else {
+      const size_t used = strlen(mountNote);
+      snprintf(mountNote + used, sizeof(mountNote) - used, ": filesystem not FAT32?");
+    }
     mounted = false;
     return false;
   }
@@ -194,11 +224,9 @@ void restoreActivity(const char* username) {
 bool begin() {
   const bool ok = mount();
   if (ok) {
-    Serial.printf("H8.55 SD card mounted (%llu MB, type %d)\n",
-                  static_cast<unsigned long long>(SD.cardSize() / (1024ULL * 1024ULL)),
-                  static_cast<int>(SD.cardType()));
+    Serial.printf("H8.55 SD card mounted (%s)\n", mountNote);
   } else {
-    Serial.println("H8.55 no SD card: built-in storage only");
+    Serial.printf("H8.55 no SD card: built-in storage only (%s)\n", mountNote);
   }
   return ok;
 }

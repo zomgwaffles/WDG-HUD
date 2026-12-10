@@ -855,6 +855,55 @@ void drawDetailScreen() {
 
 // H8.46: one stat in a chamfered cell, label top-left, value below, colored
 // corner flag. Operator and Gang share the 2x2 grid of these.
+// H8.56: a reply from the phone redraws OPERATOR or GANG only when something
+// on the page changed. Each redraw clears the whole screen, so redrawing
+// unchanged data on every reply made the page blink when it opened.
+uint32_t fpMix(uint32_t h, const void* data, size_t count) {
+  const uint8_t* bytes = static_cast<const uint8_t*>(data);
+  for (size_t i = 0; i < count; ++i) { h ^= bytes[i]; h *= 16777619u; }
+  return h;
+}
+template <typename T> uint32_t fpMix(uint32_t h, const T& value) { return fpMix(h, &value, sizeof(T)); }
+uint32_t fpText(uint32_t h, const char* text) { return fpMix(h, text, strlen(text) + 1); }
+
+uint32_t cardFingerprint() {
+  const OperatorProfileData& p = operatorProfile;
+  uint32_t h = 2166136261u;
+  const uint8_t state = p.valid ? 0 : p.refreshing ? 1 : p.failed ? 2 : 3;
+  h = fpMix(h, state);
+  if (p.valid) {
+    h = fpText(h, p.username); h = fpText(h, p.gang);
+    h = fpMix(h, p.wifi); h = fpMix(h, p.ble); h = fpMix(h, p.total); h = fpMix(h, p.badges);
+  }
+  h = fpText(h, activityRank);
+  const uint16_t gangColor = teamScreen.valid ? teamScreen.teamColor : CYAN_AP;
+  return fpMix(h, gangColor);
+}
+
+uint32_t teamFingerprint() {
+  const TeamScreenData& t = teamScreen;
+  uint32_t h = 2166136261u;
+  const uint8_t flags = (t.valid ? 1 : 0) | (t.noTeam ? 2 : 0) | (t.failed ? 4 : 0);
+  h = fpMix(h, flags);
+  h = fpText(h, t.name);
+  h = fpMix(h, t.rank); h = fpMix(h, t.wifi); h = fpMix(h, t.ble);
+  h = fpMix(h, t.total); h = fpMix(h, t.credits); h = fpMix(h, t.memberCount);
+  return fpMix(h, t.teamColor);
+}
+
+uint32_t drawnCardFp = 0, drawnTeamFp = 0;
+void drawCardScreen();
+void drawTeamScreen();
+
+void refreshCardScreen() {
+  if (activeNavigation && activeNavigation->screen == SCREEN_CARD &&
+      cardFingerprint() != drawnCardFp) drawCardScreen();
+}
+void refreshTeamScreen() {
+  if (activeNavigation && activeNavigation->screen == SCREEN_TEAM &&
+      teamFingerprint() != drawnTeamFp) drawTeamScreen();
+}
+
 void drawStatCell(int col, int row, const char* label, const char* value, uint16_t color) {
   constexpr int w = 154, h = 42;
   const int x = col ? kWidth - 4 - w : 4, y = 146 + row * 47;
@@ -866,6 +915,7 @@ void drawStatCell(int col, int row, const char* label, const char* value, uint16
 
 void drawCardScreen() {
   // H8.42: no buttons. The gang name opens GANG; any other tap goes to the grid.
+  drawnCardFp = cardFingerprint();
   drawPageHeader("OPERATOR", false);
   uint8_t h = 0, m = 0;
   char clockText[6];
@@ -926,6 +976,7 @@ constexpr uint16_t BLE_PINK = 0xFA36, GOLD = 0xFEA0;
 
 void drawTeamScreen() {
   // H8.45: laid out like OPERATOR. Any tap returns to OPERATOR.
+  drawnTeamFp = teamFingerprint();
   drawPageHeader("GANG", false);
   if (teamScreen.noTeam) { textCentered(kWidth / 2, 110, "NO GANG FOUND", 2, YELLOW_AP); return; }
   if (!teamScreen.valid) {
@@ -1114,14 +1165,13 @@ void setOperatorProfile(const char* username, const char* gang, uint32_t wifi,
   operatorProfile.total = total; operatorProfile.badges = badges;
   operatorProfile.valid = true; operatorProfile.refreshing = false; operatorProfile.failed = false;
   persistLastGoodOperator(operatorProfile.username, operatorProfile.gang, wifi, ble, total, badges);
-  if (activeNavigation && activeNavigation->screen == SCREEN_CARD) drawCardScreen();
+  refreshCardScreen();
 }
 
 void operatorProfileFetchFailed() {
   operatorProfile.refreshing = false;
   operatorProfile.failed = true;
-  if (!operatorProfile.valid && activeNavigation && activeNavigation->screen == SCREEN_CARD)
-    drawCardScreen();
+  refreshCardScreen();
 }
 
 void resetAccountPersonalDisplay() {
@@ -1132,14 +1182,14 @@ void resetAccountPersonalDisplay() {
   snprintf(activityRank, sizeof(activityRank), "--");
   activityDays30 = -1;
   cydstore::forgetPersonal();  // H8.55: the old account's losses and activity
-  if (activeNavigation && activeNavigation->screen == SCREEN_CARD) drawCardScreen();
-  if (activeNavigation && activeNavigation->screen == SCREEN_TEAM) drawTeamScreen();
+  refreshCardScreen();
+  refreshTeamScreen();
 }
 
 void restoreScopedGangAfterProfile() {
   teamScreen = TeamScreenData{};
   loadGangSummary();
-  if (activeNavigation && activeNavigation->screen == SCREEN_TEAM) drawTeamScreen();
+  refreshTeamScreen();
 }
 
 static void applyOperatorActivity(const char* rank, int days) {
@@ -1148,7 +1198,7 @@ static void applyOperatorActivity(const char* rank, int days) {
   for (const auto* name : allowed) if (strcmp(name, rank) == 0) { selected = name; break; }
   snprintf(activityRank, sizeof(activityRank), "%s", selected);
   activityDays30 = days >= 0 && days <= 30 ? days : -1;
-  if (activeNavigation && activeNavigation->screen == SCREEN_CARD) drawCardScreen();
+  refreshCardScreen();
 }
 
 void setOperatorActivity(const char* rank, int days) {
@@ -1173,18 +1223,18 @@ void setTeamSummary(const char* name, int32_t rank, uint32_t memberCount, int32_
   teamScreen.valid = true; teamScreen.noTeam = false; teamScreen.failed = false;
   teamScreen.refreshing = false;
   saveGangSummary();
-  if (activeNavigation && activeNavigation->screen == SCREEN_TEAM) drawTeamScreen();
+  refreshTeamScreen();
 }
 void setTeamNoTeam() {
   teamScreen = TeamScreenData{};
   teamScreen.noTeam = true;
   saveGangSummary(true);
-  if (activeNavigation && activeNavigation->screen == SCREEN_TEAM) drawTeamScreen();
+  refreshTeamScreen();
 }
 void setTeamFetchFailed() {
   teamScreen.refreshing = false;
   teamScreen.failed = true;
-  if (activeNavigation && activeNavigation->screen == SCREEN_TEAM) drawTeamScreen();
+  refreshTeamScreen();
 }
 bool teamDataAvailable() { return teamScreen.valid; }
 

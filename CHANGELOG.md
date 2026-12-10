@@ -2,6 +2,11 @@
 
 This is a **development-history summary**, not a claim of published GitHub releases. Version identifiers `G5Axx` are internal accepted milestones. Android's current `versionName = "1.0"` should not be treated as proof of a published public v1.0. Entries through G5A46.2 derive from the engineering handoff and were checked against the current project structure; later milestones also reflect maintainer-reported local tests.
 
+## Unreleased — H8.56 CYD fixes (2026-12-10)
+
+- **No blinking on Operator and Gang:** a reply from the phone redraws the page only when something shown on it changed. Before, every reply cleared and redrew the whole screen, so opening Operator blinked two or three times.
+- **microSD diagnostics:** the boot log says whether the card did not answer or answered with a filesystem it can't read (not FAT32). Mounting retries at 10, 4 and 1 MHz.
+
 ## Unreleased — H8.55 microSD storage on the CYD (2026-12-10)
 
 - **Optional microSD card on the CYD:** the 25-sector working cache, the last 3×3, one file per sector ever received, loss markers and the Operator activity chip are kept on the card. A cold boot without the phone comes back complete. Files are written to `.tmp` and renamed, so a power cut leaves the old or new copy.
