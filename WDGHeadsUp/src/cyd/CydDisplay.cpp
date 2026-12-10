@@ -393,7 +393,7 @@ void unknownTile(int x, int y, int size) {
   }
 }
 
-// WDGWars my-losses marker for a grid slot (0 none .. 4 red), looked up by
+// WDGWars my-losses level for a grid slot (0 none .. 4 = 500+), looked up by
 // the slot's absolute sector around the cache's current GPS center.
 uint8_t lossLevelForSlot(int slot, int side) {
   int32_t north = 0, east = 0;
@@ -401,25 +401,32 @@ uint8_t lossLevelForSlot(int slot, int side) {
   const int half = side / 2;
   return lossLevelAt(north + half - slot / side, east + slot % side - half);
 }
-uint16_t lossColor(uint8_t level) {
-  // Same colors as the phone HUD: grey 25+, yellow 50+, orange 100+, red 500+.
+// H8.56: skirmish severity is the number of marks, not the colour. The four
+// loss levels (25+, 50+, 100+, 500+ APs lost) fold into three: one mark for
+// 25+, two for 100+, three for 500+. All marks are one colour.
+constexpr uint16_t kLossMarkColor = RED_AP;
+uint16_t lossColor(uint8_t level) { return level ? kLossMarkColor : 0; }
+uint8_t lossMarkCount(uint8_t level) {
   switch (level) {
-    case 1: return GREY;
-    case 2: return YELLOW_AP;
-    case 3: return ORANGE_AP;
-    case 4: return RED_AP;
+    case 1: case 2: return 1;
+    case 3: return 2;
+    case 4: return 3;
     default: return 0;
   }
 }
-// Down-pointing triangle in the top-left corner of the tile on both grids
-// (H8.50: the 5x5 had it bottom-right).
+// A row of down-pointing triangles in the top-left corner of the tile on both
+// grids, kept 5 px tall so they clear the 3x3 total at y + 9.
 void drawLossMarker(int x, int y, int tileSize, uint8_t level) {
-  if (!level) return;
+  const uint8_t marks = lossMarkCount(level);
+  if (!marks) return;
   const bool big = tileSize > 60;
-  const int w = big ? 9 : 7, h = big ? 7 : 6;
-  const int left = x + 4, top = y + 4;  // inside the 3 px border
-  gfx->fillTriangle(left, top, left + w - 1, top, left + (w - 1) / 2, top + h - 1,
-                    lossColor(level));
+  const int w = big ? 9 : 7, h = 5, gap = 2;
+  const int top = y + 4;  // inside the 3 px border
+  for (uint8_t i = 0; i < marks; ++i) {
+    const int left = x + 4 + i * (w + gap);
+    gfx->fillTriangle(left, top, left + w - 1, top, left + (w - 1) / 2, top + h - 1,
+                      kLossMarkColor);
+  }
 }
 
 // The sector Sector Intel is showing, as an absolute sector id.

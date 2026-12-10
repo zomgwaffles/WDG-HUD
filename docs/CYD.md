@@ -67,14 +67,13 @@ The grid squares:
 - **Unknown square:** dim yellow hatching with `?`.
 - **5×5 centre square:** a magenta bar at its foot.
 
-**Loss markers** are a down-pointing triangle in the top-left corner of a square. The colour is set by the APs lost:
+**Loss markers** are red down-pointing triangles in the top-left corner of a square. The number of triangles is set by the APs lost (H8.56; the watch and phone still use colours):
 
-| Colour | APs lost |
+| Triangles | APs lost |
 | --- | --- |
-| Grey | 25 or more |
-| Yellow | 50 or more |
-| Orange | 100 or more |
-| Red | 500 or more |
+| ▼ | 25 or more |
+| ▼▼ | 100 or more |
+| ▼▼▼ | 500 or more |
 
 These are the same bands as the phone's HUD view. SECTOR INTEL shows the sector's tiers and, when present, a striped loss panel at the bottom:
 - **LOST** or **SKIRMISH**, and the APs lost;
