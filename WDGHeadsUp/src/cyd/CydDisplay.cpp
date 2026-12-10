@@ -401,11 +401,11 @@ uint8_t lossLevelForSlot(int slot, int side) {
   const int half = side / 2;
   return lossLevelAt(north + half - slot / side, east + slot % side - half);
 }
-// H8.56: skirmish severity is the number of marks, not the colour. The four
-// loss levels (25+, 50+, 100+, 500+ APs lost) fold into three: one mark for
-// 25+, two for 100+, three for 500+. All marks are one colour.
-constexpr uint16_t kLossMarkColor = RED_AP;
-uint16_t lossColor(uint8_t level) { return level ? kLossMarkColor : 0; }
+// H8.56: skirmish severity is the number of pips, not the colour. The four
+// loss levels (25+, 50+, 100+, 500+ APs lost) fold into three: one pip for
+// 25+, two for 100+, three for 500+. Sector Intel's loss panel stays red.
+constexpr uint16_t kLossTint = RED_AP;
+uint16_t lossColor(uint8_t level) { return level ? kLossTint : 0; }
 uint8_t lossMarkCount(uint8_t level) {
   switch (level) {
     case 1: case 2: return 1;
@@ -414,18 +414,18 @@ uint8_t lossMarkCount(uint8_t level) {
     default: return 0;
   }
 }
-// A row of down-pointing triangles in the top-left corner of the tile on both
-// grids, kept 5 px tall so they clear the 3x3 total at y + 9.
+// H8.58: white down-pointing pips centred under the AP total, in the gap
+// between the total and the tier lines (3x3) or the centre bar (5x5).
 void drawLossMarker(int x, int y, int tileSize, uint8_t level) {
   const uint8_t marks = lossMarkCount(level);
   if (!marks) return;
   const bool big = tileSize > 60;
-  const int w = big ? 9 : 7, h = 5, gap = 2;
-  const int top = y + 4;  // inside the 3 px border
+  const int w = big ? 9 : 7, h = 5, gap = big ? 3 : 2;
+  const int top = y + (big ? 27 : 28);  // 3x3 total ends at y+24, 5x5 at y+25
+  const int rowW = marks * w + (marks - 1) * gap;
   for (uint8_t i = 0; i < marks; ++i) {
-    const int left = x + 4 + i * (w + gap);
-    gfx->fillTriangle(left, top, left + w - 1, top, left + (w - 1) / 2, top + h - 1,
-                      kLossMarkColor);
+    const int left = x + (tileSize - rowW) / 2 + i * (w + gap);
+    gfx->fillTriangle(left, top, left + w - 1, top, left + (w - 1) / 2, top + h - 1, WHITE);
   }
 }
 

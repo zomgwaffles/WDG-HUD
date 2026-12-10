@@ -67,7 +67,7 @@ The grid squares:
 - **Unknown square:** dim yellow hatching with `?`.
 - **5×5 centre square:** a magenta bar at its foot.
 
-**Loss markers** are red down-pointing triangles in the top-left corner of a square. The number of triangles is set by the APs lost (H8.56; the watch and phone still use colours):
+**Loss markers** are white down-pointing pips centred under the AP total. The number of pips is set by the APs lost (H8.57–H8.58; the watch and phone still use colours):
 
 | Triangles | APs lost |
 | --- | --- |
