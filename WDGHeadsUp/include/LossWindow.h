@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <limits.h>
 
 namespace wdg {
 
@@ -146,15 +147,22 @@ inline bool parseLossDetail(const char* message, LossDetail& out) {
 }
 
 // One detail per sector of the current window.
+//
+// H8.55: eventWall is the local wall-clock second the loss happened, when
+// known (0 otherwise). Details restored from the microSD card after a reboot
+// carry no live age (ageSeconds -1); their age comes back from eventWall once
+// the HUD knows the time again.
 struct LossDetailTable {
   LossDetail entry[kLossWindowCells];
   uint32_t receivedMs[kLossWindowCells] = {};
+  int64_t eventWall[kLossWindowCells] = {};
 
   void clear() {
     for (auto& e : entry) e.valid = false;
+    for (auto& w : eventWall) w = 0;
   }
   // Replaces the sector's detail, or takes a free slot; false when full.
-  bool put(const LossDetail& d, uint32_t nowMs) {
+  bool put(const LossDetail& d, uint32_t nowMs, int64_t wall = 0) {
     int slot = -1;
     for (int i = 0; i < kLossWindowCells; ++i) {
       if (entry[i].valid && entry[i].north == d.north && entry[i].east == d.east) { slot = i; break; }
@@ -163,18 +171,31 @@ struct LossDetailTable {
     if (slot < 0) return false;
     entry[slot] = d;
     receivedMs[slot] = nowMs;
+    eventWall[slot] = wall;
     return true;
   }
   // The sector's detail with its age brought up to nowMs; false if none.
-  bool find(int32_t north, int32_t east, uint32_t nowMs, LossDetail& out) const {
+  // nowWall (0 unknown) supplies the age of a detail restored without one.
+  bool find(int32_t north, int32_t east, uint32_t nowMs, LossDetail& out,
+            int64_t nowWall = 0) const {
     for (int i = 0; i < kLossWindowCells; ++i) {
       if (!entry[i].valid || entry[i].north != north || entry[i].east != east) continue;
       out = entry[i];
       if (out.ageSeconds >= 0)
         out.ageSeconds += static_cast<int32_t>((nowMs - receivedMs[i]) / 1000);
+      else if (eventWall[i] > 0 && nowWall >= eventWall[i] &&
+               nowWall - eventWall[i] < INT32_MAX)
+        out.ageSeconds = static_cast<int32_t>(nowWall - eventWall[i]);
       return true;
     }
     return false;
+  }
+  // When the loss happened on the wall clock: from a live age, or as restored.
+  int64_t wallOf(int i, uint32_t nowMs, int64_t nowWall) const {
+    if (!entry[i].valid) return 0;
+    if (entry[i].ageSeconds >= 0 && nowWall > 0)
+      return nowWall - entry[i].ageSeconds - static_cast<int64_t>((nowMs - receivedMs[i]) / 1000);
+    return eventWall[i];
   }
 };
 

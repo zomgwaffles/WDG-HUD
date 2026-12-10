@@ -23,7 +23,7 @@ The CYD's USB serial chip is a **CH340**. Windows often gives it a **new COM num
 Get-PnpDevice -PresentOnly | Where-Object FriendlyName -match 'CH340' | Select-Object -ExpandProperty FriendlyName
 ```
 
-**Opening the serial port resets the CYD.** That includes a serial monitor or a log script. Loss markers live in RAM only, so they disappear until the phone sends them again.
+**Opening the serial port resets the CYD.** That includes a serial monitor or a log script. Without a microSD card, loss markers live in RAM only, so they disappear until the phone sends them again.
 
 ## Differences from the watch
 
@@ -35,6 +35,7 @@ Get-PnpDevice -PresentOnly | Where-Object FriendlyName -match 'CH340' | Select-O
 | Battery gauge, microphone visualizer | Yes | No |
 | Loss / skirmish markers | Not yet (the firmware answers `LOSS?` with `ERR:UNKNOWN_COMMAND`) | Yes |
 | Touch calibration | Not needed | 4-point, on first boot and from **SET → CALIBRATE TOUCH**; saved in NVS (`touchCal`) |
+| microSD storage | No | Optional; see below |
 
 The **BOOT** button (GPIO0) behaves as on the watch: a short press while disconnected restarts Bluetooth advertising.
 
@@ -99,6 +100,28 @@ The CYD is drawn in a neon "cyberpunk" style:
 
 The AP tier colours are exactly the watch's. Gang colours are drawn brighter (`vivid()` in `CydDisplay.cpp`). The panel's own refresh is about 73–79 Hz, set by the graphics library. The firmware repaints only what changed.
 
+## microSD storage (H8.55)
+
+A microSD card in the CYD's slot is optional. With one, a cold boot comes back with everything from the last phone connection, including loss markers and the Operator activity chip. Without one, the CYD uses only its built-in storage, as before.
+
+- **Card:** FAT32, 32 GB or smaller (larger cards ship as exFAT). Any cheap card works.
+- **Bus:** the card uses VSPI (SCK 18, MISO 19, MOSI 23, CS 5) at 10 MHz. The touch chip moved to bit-banged SPI on its own pins (25 / 32 / 39 / 33) to free that bus.
+- **Files**, under `/wdghud/`:
+
+| File | Contents |
+| --- | --- |
+| `geo.bin` | The 25-sector working cache (same format as the NVS `wdggeo38/geo` blob), saved 3–5 s after a change |
+| `grid.bin` | The last complete 3×3 (same format as NVS `wdgsnap35/grid`) |
+| `s/<north>/<east>.bin` | One file per sector ever received. When the 5×5 moves, missing sectors are loaded from here, so the card holds far more than the 25 sectors in RAM |
+| `losses.bin` | The loss window and its details, with the wall-clock time of each loss, scoped to the callsign |
+| `activity.bin` | The Operator activity chip, scoped to the callsign |
+
+- **Safe writes:** every file is written as `<name>.tmp` and then renamed, so a power cut leaves the old or the new copy. Reads fall back to the `.tmp` copy.
+- **Restore order at boot:** the card copy of `geo.bin` and `grid.bin` is preferred over NVS. Losses and activity are restored only if they belong to the restored Operator callsign. An account change in the app deletes them.
+- **Loss ages after a reboot:** the CYD has no clock. Restored losses show no age until the phone sends `TIME` again, then their real age.
+- **Card problems:** a failed write unmounts the card and the CYD retries every 60 s. A card that never mounted is not retried until the next boot.
+- **Logs:** look for `H8.55 SD` lines on serial.
+
 ## Loss data on the wire
 
 The phone fetches `/api/my-losses` (the website login session) for the 5×5 around you, at most every 5 minutes. It forwards losses only to a HUD that answers `LOSS?` with `LOSS,1`:
@@ -109,4 +132,4 @@ LOSSD,<n>,<e>,<L|S>,<apsLost>,<flips>,<ownerAps>,<color565|->,<ageSec|->,<owner>
                                                          -> LOSSD:OK | LOSSD:FULL | LOSSD:INVALID
 ```
 
-In the `LOSS` message, the 25 digits are the 5×5 levels, north row first and west to east. A new window clears the stored details. The data is kept in RAM only, and the phone resends all of it after every new Bluetooth connection.
+In the `LOSS` message, the 25 digits are the 5×5 levels, north row first and west to east. A new window clears the stored details. The phone resends all of it after every new Bluetooth connection. With a microSD card, the CYD also saves it to the card about 2 s after a change (see above).

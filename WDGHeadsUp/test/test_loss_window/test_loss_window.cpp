@@ -101,6 +101,30 @@ void test_detail_table_replaces_and_ages() {
   TEST_ASSERT_FALSE(table.find(10, 20, 0, found));
 }
 
+// H8.55: a detail restored after a reboot has no live age until the HUD
+// knows the wall-clock time again; then its age comes from the event time.
+void test_detail_wall_clock_age() {
+  wdg::LossDetailTable live;
+  wdg::LossDetail d;
+  TEST_ASSERT_TRUE(wdg::parseLossDetail("LOSSD,10,20,L,61,3,420,-,60,A,B", d));
+  TEST_ASSERT_TRUE(live.put(d, 1000));
+  // Saved 30 s after arrival, at wall second 5000: the loss happened at 4910.
+  TEST_ASSERT_EQUAL_INT64(4910, live.wallOf(0, 31000, 5000));
+  TEST_ASSERT_EQUAL_INT64(0, live.wallOf(0, 31000, 0));  // clock unknown
+
+  wdg::LossDetailTable restored;
+  d.ageSeconds = -1;
+  TEST_ASSERT_TRUE(restored.put(d, 0, 4910));
+  wdg::LossDetail found;
+  TEST_ASSERT_TRUE(restored.find(10, 20, 500000, found));
+  TEST_ASSERT_EQUAL_INT32(-1, found.ageSeconds);  // no clock yet: no age shown
+  TEST_ASSERT_TRUE(restored.find(10, 20, 500000, found, 8510));
+  TEST_ASSERT_EQUAL_INT32(3600, found.ageSeconds);
+  TEST_ASSERT_EQUAL_INT64(4910, restored.wallOf(0, 500000, 8510));
+  restored.clear();
+  TEST_ASSERT_FALSE(restored.find(10, 20, 500000, found, 8510));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_parses_window_and_maps_corners);
@@ -109,5 +133,6 @@ int main(int, char**) {
   RUN_TEST(test_parses_loss_detail);
   RUN_TEST(test_rejects_malformed_loss_detail);
   RUN_TEST(test_detail_table_replaces_and_ages);
+  RUN_TEST(test_detail_wall_clock_age);
   return UNITY_END();
 }

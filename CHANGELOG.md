@@ -2,6 +2,13 @@
 
 This is a **development-history summary**, not a claim of published GitHub releases. Version identifiers `G5Axx` are internal accepted milestones. Android's current `versionName = "1.0"` should not be treated as proof of a published public v1.0. Entries through G5A46.2 derive from the engineering handoff and were checked against the current project structure; later milestones also reflect maintainer-reported local tests.
 
+## Unreleased — H8.55 microSD storage on the CYD (2026-12-10)
+
+- **Optional microSD card on the CYD:** the 25-sector working cache, the last 3×3, one file per sector ever received, loss markers and the Operator activity chip are kept on the card. A cold boot without the phone comes back complete. Files are written to `.tmp` and renamed, so a power cut leaves the old or new copy.
+- **Touch on bit-banged SPI:** frees the VSPI bus for the card. Calibration and tap handling are unchanged.
+- **Loss ages across reboots:** each loss keeps its wall-clock time; restored losses show their age once the phone sends `TIME`.
+- No card: behaviour as before.
+
 ## Unreleased — H2 to H8.51 (2026-12-04 to 2026-12-09)
 
 Private signed release candidates RC7–RC34 (`io.github.zomgwaffles.wdghud`, `1.0.0-rcN`, same certificate) were built from these commits and installed in-place on the maintainer's phone. None is a public release.

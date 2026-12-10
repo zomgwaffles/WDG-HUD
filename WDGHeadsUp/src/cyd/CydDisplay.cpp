@@ -21,6 +21,7 @@
 #include "SectorModel.h"
 #include "BleTransport.h"
 #include "LastGoodStore.h"
+#include "CydStore.h"
 #include "AccountScopedStore.h"
 #include "GeoSectorCache.h"
 #include "IdleAudio.h"
@@ -1130,6 +1131,7 @@ void resetAccountPersonalDisplay() {
   haveSavedGang = false;
   snprintf(activityRank, sizeof(activityRank), "--");
   activityDays30 = -1;
+  cydstore::forgetPersonal();  // H8.55: the old account's losses and activity
   if (activeNavigation && activeNavigation->screen == SCREEN_CARD) drawCardScreen();
   if (activeNavigation && activeNavigation->screen == SCREEN_TEAM) drawTeamScreen();
 }
@@ -1140,13 +1142,26 @@ void restoreScopedGangAfterProfile() {
   if (activeNavigation && activeNavigation->screen == SCREEN_TEAM) drawTeamScreen();
 }
 
-void setOperatorActivity(const char* rank, int days) {
+static void applyOperatorActivity(const char* rank, int days) {
   static const char* allowed[] = {"MACHINE", "RELENTLESS", "COMMITTED", "REGULAR", "CASUAL", "DORMANT"};
   const char* selected = "--";
   for (const auto* name : allowed) if (strcmp(name, rank) == 0) { selected = name; break; }
   snprintf(activityRank, sizeof(activityRank), "%s", selected);
   activityDays30 = days >= 0 && days <= 30 ? days : -1;
   if (activeNavigation && activeNavigation->screen == SCREEN_CARD) drawCardScreen();
+}
+
+void setOperatorActivity(const char* rank, int days) {
+  applyOperatorActivity(rank, days);
+  if (operatorProfile.valid)
+    cydstore::saveActivity(operatorProfile.username, activityRank, activityDays30);
+}
+
+// H8.55: from the microSD card at boot; not written back.
+void restoreOperatorActivity(const char* rank, int days) { applyOperatorActivity(rank, days); }
+
+const char* currentOperatorUsername() {
+  return operatorProfile.valid ? operatorProfile.username : "";
 }
 
 void setTeamSummary(const char* name, int32_t rank, uint32_t memberCount, int32_t wifi,
@@ -1226,6 +1241,7 @@ bool syncOperatorClock(uint16_t year, uint8_t month, uint8_t day, uint8_t hours,
   clockSecondsOfDay = hours * 3600UL + minutes * 60UL + seconds;
   clockAnchorMs = millis();
   clockValid = true;
+  cydstore::noteClock(year, month, day, hours, minutes, seconds);
   return true;
 }
 

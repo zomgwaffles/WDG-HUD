@@ -12,6 +12,9 @@
 #include "GeoPackedLevels.h"
 #include "BleTransport.h"
 #include "LastGoodStore.h"
+#ifdef WDG_BOARD_CYD
+#include "CydStore.h"
+#endif
 
 extern bool live3x3Data;
 extern int liveLevelNumbers[9][3];
@@ -53,6 +56,30 @@ uint16_t visibleMask = 0x01FF;
 
 uint32_t changedAt = 0, lastWriteAt = 0;
 uint32_t lastSavedHash = 0;
+// H8.55: the microSD copy of the working-cache blob trails NVS less (5 s, not
+// 30 s), and every sector also gets its own file so the card can hold far
+// more than the 25 sectors kept in RAM.
+bool sdBlobPending = false;
+uint32_t lastSdBlobAt = 0;
+constexpr uint32_t kSdBlobMinMs = 5000;
+constexpr int kDirtyMax = 48;
+int32_t dirtyNorth[kDirtyMax], dirtyEast[kDirtyMax];
+int dirtyCount = 0;
+uint32_t lastSectorWriteAt = 0;
+bool sdWindowChecked = false;
+int32_t sdWindowNorth = 0, sdWindowEast = 0;
+void markChanged() {
+  changed = true; changedAt = millis(); sdBlobPending = true;
+}
+void markSectorDirty(int32_t n, int32_t e) {
+  for (int i = 0; i < dirtyCount; ++i) if (dirtyNorth[i] == n && dirtyEast[i] == e) return;
+  if (dirtyCount == kDirtyMax) {  // full: drop the oldest (it is still in RAM/NVS)
+    memmove(dirtyNorth, dirtyNorth + 1, sizeof(dirtyNorth[0]) * (kDirtyMax - 1));
+    memmove(dirtyEast, dirtyEast + 1, sizeof(dirtyEast[0]) * (kDirtyMax - 1));
+    --dirtyCount;
+  }
+  dirtyNorth[dirtyCount] = n; dirtyEast[dirtyCount] = e; ++dirtyCount;
+}
 
 uint32_t checksum(const uint8_t* data, size_t count) {
   uint32_t h = 2166136261u;
@@ -137,15 +164,172 @@ bool sameRecord(const Record& a, const Record& b) {
       strcmp(a.sector.gangName,b.sector.gangName)) return false;
   return memcmp(a.raw,b.raw,sizeof(a.raw)) == 0;
 }
+#ifdef WDG_BOARD_CYD
+void saveIfDirty(int slot);
+#endif
 void insertRecord(const Record& r) {
   if (!validRecord(r)) return;
   int idx=chooseSlot(r.north,r.east);
   if (idx<0) return;
   if (sameRecord(entries[idx],r)) { entries[idx].used = ++useCounter; return; }
+#ifdef WDG_BOARD_CYD
+  if (entries[idx].valid && (entries[idx].north != r.north || entries[idx].east != r.east))
+    saveIfDirty(idx);  // H8.55: evicted sector still owed to the card
+#endif
   entries[idx]=r;
   entries[idx].used=++useCounter;
-  changed=true; changedAt=millis();
+  markChanged();
+  markSectorDirty(r.north, r.east);
 }
+#ifdef WDG_BOARD_CYD
+// ---------------------------------------------------------------- H8.55 microSD
+// One sector per file: magic, north, east, total, colour, name, sparse levels,
+// checksum. The same field rules as the NVS blob; validRecord() checks it.
+constexpr uint32_t kSectorMagic = 0x31305357u;  // 'WS01'
+constexpr size_t kSectorMaxBytes = 2048;
+Record sdScratch;  // ~1 KB: static, never on the loop stack
+
+std::vector<uint8_t> encodeSector(const Record& r) {
+  std::vector<uint8_t> b; b.reserve(256);
+  put32(b, kSectorMagic);
+  put32(b, static_cast<uint32_t>(r.north)); put32(b, static_cast<uint32_t>(r.east));
+  put32(b, static_cast<uint32_t>(r.sector.total)); put16(b, r.sector.territoryColor);
+  const uint8_t size = static_cast<uint8_t>(strlen(r.sector.gangName));
+  b.push_back(size);
+  b.insert(b.end(), r.sector.gangName, r.sector.gangName + size);
+  const size_t nAt = b.size(); put16(b, 0); uint16_t count = 0;
+  for (int lvl = 1; lvl < 256; ++lvl) if (r.raw[lvl]) {
+    b.push_back(static_cast<uint8_t>(lvl));
+    putVar(b, static_cast<uint32_t>(r.raw[lvl])); ++count;
+  }
+  b[nAt] = static_cast<uint8_t>(count); b[nAt + 1] = static_cast<uint8_t>(count >> 8);
+  put32(b, checksum(b.data(), b.size()));
+  return b;
+}
+
+bool decodeSector(const std::vector<uint8_t>& b, int32_t wantNorth, int32_t wantEast, Record& r) {
+  if (b.size() < 25 || b.size() > kSectorMaxBytes) return false;
+  const size_t end = b.size() - 4; size_t p = 0;
+  uint32_t magic = 0, rn = 0, re = 0, total = 0, sum32 = 0; uint16_t color = 0, rawCount = 0;
+  if (!get32(b, p, end, magic) || magic != kSectorMagic || !get32(b, p, end, rn) ||
+      !get32(b, p, end, re) || !get32(b, p, end, total) || total > INT_MAX ||
+      !get16(b, p, end, color) || p >= end) return false;
+  if (static_cast<int32_t>(rn) != wantNorth || static_cast<int32_t>(re) != wantEast) return false;
+  const uint8_t nameSize = b[p++];
+  if (!nameSize || nameSize > 96 || end - p < nameSize) return false;
+  r = Record{};
+  r.north = wantNorth; r.east = wantEast;
+  r.sector.total = static_cast<int>(total); r.sector.territoryColor = color;
+  memcpy(r.sector.gangName, b.data() + p, nameSize); r.sector.gangName[nameSize] = 0;
+  p += nameSize;
+  if (!get16(b, p, end, rawCount) || rawCount > 255) return false;
+  int previous = 0;
+  for (int j = 0; j < rawCount; ++j) {
+    if (p >= end) return false;
+    const int level = b[p++]; uint32_t qty = 0;
+    if (level <= previous || !getVar(b, p, end, qty) || !qty || qty > INT_MAX) return false;
+    r.raw[level] = static_cast<int32_t>(qty); previous = level;
+  }
+  if (p != end || !get32(b, p, b.size(), sum32) || sum32 != checksum(b.data(), end)) return false;
+  r.valid = true;
+  return validRecord(r);
+}
+
+bool writeSectorFile(const Record& r) {
+  char path[48];
+  cydstore::sectorPath(r.north, r.east, path, sizeof(path));
+  const auto bytes = encodeSector(r);
+  return cydstore::writeFile(path, bytes.data(), bytes.size());
+}
+
+// Writes one queued sector per call, at most every 100 ms, so a burst of
+// sector packets never stalls the screen for long.
+void flushOneDirtySector() {
+  if (!dirtyCount || !cydstore::available() || millis() - lastSectorWriteAt < 100) return;
+  const int32_t n = dirtyNorth[0], e = dirtyEast[0];
+  memmove(dirtyNorth, dirtyNorth + 1, sizeof(dirtyNorth[0]) * (dirtyCount - 1));
+  memmove(dirtyEast, dirtyEast + 1, sizeof(dirtyEast[0]) * (dirtyCount - 1));
+  --dirtyCount;
+  lastSectorWriteAt = millis();
+  const int at = findRecord(n, e);
+  if (at >= 0 && validRecord(entries[at])) writeSectorFile(entries[at]);
+}
+
+// Writes an about-to-be-evicted sector now if its card write is still queued.
+void saveIfDirty(int slot) {
+  const Record& r = entries[slot];
+  if (!r.valid) return;
+  for (int i = 0; i < dirtyCount; ++i) {
+    if (dirtyNorth[i] != r.north || dirtyEast[i] != r.east) continue;
+    memmove(dirtyNorth + i, dirtyNorth + i + 1, sizeof(dirtyNorth[0]) * (dirtyCount - i - 1));
+    memmove(dirtyEast + i, dirtyEast + i + 1, sizeof(dirtyEast[0]) * (dirtyCount - i - 1));
+    --dirtyCount;
+    if (validRecord(r)) writeSectorFile(r);
+    return;
+  }
+}
+
+// A slot for a sector of the 5x5 around (n, e), never evicting another
+// sector of that same window.
+int chooseSlotAround(int32_t n, int32_t e) {
+  for (int i = 0; i < kCapacity; ++i) if (!entries[i].valid) return i;
+  int best = -1; int64_t farthest = -1;
+  for (int i = 0; i < kCapacity; ++i) {
+    const int64_t dn = int64_t(entries[i].north) - n, de = int64_t(entries[i].east) - e;
+    if (std::abs(dn) <= 2 && std::abs(de) <= 2) continue;
+    const int64_t distance = dn * dn + de * de;
+    if (best < 0 || distance > farthest ||
+        (distance == farthest && entries[i].used < entries[best].used)) {
+      best = i; farthest = distance;
+    }
+  }
+  return best;
+}
+
+// Fills the 5x5 around (n, e) from the card where RAM has no record.
+// Looked up once per new center; a sector the phone sends later arrives in RAM
+// directly and is written back to the card by flushOneDirtySector().
+void loadWindowFromSd(int32_t n, int32_t e) {
+  if (!cydstore::available()) return;
+  if (sdWindowChecked && sdWindowNorth == n && sdWindowEast == e) return;
+  sdWindowChecked = true; sdWindowNorth = n; sdWindowEast = e;
+  int loaded = 0;
+  std::vector<uint8_t> bytes;
+  char path[48];
+  for (int dy = 2; dy >= -2; --dy) for (int dx = -2; dx <= 2; ++dx) {
+    if (findRecord(n + dy, e + dx) >= 0) continue;
+    cydstore::sectorPath(n + dy, e + dx, path, sizeof(path));
+    if (!cydstore::readFile(path, bytes, kSectorMaxBytes)) continue;
+    if (!decodeSector(bytes, n + dy, e + dx, sdScratch)) continue;
+    const int slot = chooseSlotAround(n, e);
+    if (slot < 0) return;
+    saveIfDirty(slot);  // never drop a sector the card has not got yet
+    entries[slot] = sdScratch;
+    entries[slot].used = ++useCounter;
+    ++loaded;
+  }
+  if (loaded) {
+    markChanged();  // the working-cache blob should hold the new window
+    Serial.printf("H8.55 SD loaded %d sectors around %ld,%ld\n", loaded, long(n), long(e));
+  }
+}
+
+// First boot with a card: copy the restored working cache onto it.
+void backfillSectorsToSd() {
+  if (!cydstore::available()) return;
+  char path[48];
+  std::vector<uint8_t> probe;
+  int wrote = 0;
+  for (const auto& r : entries) {
+    if (!validRecord(r)) continue;
+    cydstore::sectorPath(r.north, r.east, path, sizeof(path));
+    if (cydstore::readFile(path, probe, kSectorMaxBytes)) continue;
+    if (writeSectorFile(r)) ++wrote;
+  }
+  if (wrote) Serial.printf("H8.55 SD backfilled %d sectors\n", wrote);
+}
+#endif
+
 std::vector<uint8_t> encode() {
   std::vector<uint8_t> b; b.reserve(10000);
   put32(b,kMagic); b.push_back(kVersion);
@@ -245,6 +429,19 @@ void assignVisible(const Record& r, int index) {
 }
 
 void restoreGeoSectorCache() {
+#ifdef WDG_BOARD_CYD
+  // H8.55: the card's copy is written more often than NVS, so prefer it.
+  {
+    std::vector<uint8_t> b;
+    if (cydstore::readFile("/wdghud/geo.bin", b, kMaxBlobBytes) && decode(b)) {
+      Serial.printf("H8.55 SD restored %u keyed sectors\n", static_cast<unsigned>(b[14]));
+      lastSavedHash = 0;  // NVS may hold an older copy: let the next save refresh it
+      backfillSectorsToSd();  // before any eviction by the window load
+      if (haveCenter) loadWindowFromSd(centerNorth, centerEast);
+      return;
+    }
+  }
+#endif
   Preferences prefs;
   if(!prefs.begin("wdggeo38",true)) return;
   const size_t len=prefs.getBytesLength("geo");
@@ -254,6 +451,10 @@ void restoreGeoSectorCache() {
       Serial.printf("G5A38: restored %u keyed sectors from NVS\n",static_cast<unsigned>(b[14]));
   }
   prefs.end();
+#ifdef WDG_BOARD_CYD
+  backfillSectorsToSd();  // before any eviction by the window load
+  if (haveCenter) loadWindowFromSd(centerNorth, centerEast);
+#endif
 }
 
 void geoCacheDeferDisplayUntilCenter() {
@@ -279,6 +480,9 @@ bool geoCacheTileAvailable(int slot) {
 
 bool geoCacheRecenter(int32_t n,int32_t e) {
   requestedNorth=n; requestedEast=e; haveRequested=true;
+#ifdef WDG_BOARD_CYD
+  loadWindowFromSd(n, e);  // H8.55: sectors from earlier drives, off the card
+#endif
   // G5A39: navigation is NEVER blocked by a missing AP detail record.
   // Rebuild each position by its geographic key. Unknown sectors are explicitly
   // cleared, not reused from the previous window. No HTTP calls occur here.
@@ -311,7 +515,7 @@ bool geoCacheRecenter(int32_t n,int32_t e) {
   // nine-cell snapshot. It is still a valid transient geographically keyed view.
   if(newMask==0x01FF) persistLastGoodGrid();
   screenChanged=true;
-  changed=true;changedAt=millis();
+  markChanged();
   Serial.printf("G5A39: GPS recenter north=%ld east=%ld cached=%d/9\n",
                 long(n),long(e),__builtin_popcount(unsigned(newMask)));
   return true;
@@ -329,7 +533,7 @@ void geoCacheFromValidatedGrid(int32_t n,int32_t e) {
   centerNorth=n;centerEast=e;haveCenter=true;
   visibleMask=0x01FF; // A newly validated atomic nine-sector snapshot.
   requestedNorth=n;requestedEast=e;haveRequested=true;
-  changed=true;changedAt=millis();
+  markChanged();
 }
 
 bool geoCacheBegin(int32_t n,int32_t e,int32_t total,uint16_t color) {
@@ -409,6 +613,18 @@ void geoCacheAbort(){pendingActive=false;}
 
 void tickGeoSectorCache() {
   if(pendingActive && millis()-pendingUpdatedMs>30000UL) geoCacheAbort();
+#ifdef WDG_BOARD_CYD
+  flushOneDirtySector();
+  if (sdBlobPending && cydstore::available() && millis() - changedAt >= 3000 &&
+      millis() - lastSdBlobAt >= kSdBlobMinMs) {
+    sdBlobPending = false;
+    lastSdBlobAt = millis();
+    const auto blob = encode();
+    if (!blob.empty() && cydstore::writeFile("/wdghud/geo.bin", blob.data(), blob.size()))
+      Serial.printf("H8.55 SD cached %u sectors (%u bytes)\n", unsigned(blob[14]),
+                    unsigned(blob.size()));
+  }
+#endif
   if(!changed || millis()-changedAt<3000 || (lastWriteAt && millis()-lastWriteAt<kMinWriteMs)) return;
   auto bytes=encode();if(bytes.empty()) return;
   const uint32_t hash=checksum(bytes.data(),bytes.size()-4);

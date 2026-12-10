@@ -9,6 +9,9 @@
 #include "SectorModel.h"
 #include "Display.h"
 #include "BleTransport.h"
+#ifdef WDG_BOARD_CYD
+#include "CydStore.h"
+#endif
 
 extern bool live3x3Data;
 extern int liveLevelNumbers[9][3];
@@ -210,6 +213,12 @@ bool decodeGrid(const std::vector<uint8_t>& bytes) {
 void saveBlob(const char* key, const std::vector<uint8_t>& bytes,
               bool& hasSaved, uint32_t& oldChecksum, uint32_t nextChecksum) {
   if (bytes.empty() || (hasSaved && oldChecksum == nextChecksum)) return;
+#ifdef WDG_BOARD_CYD
+  // H8.55: the 3x3 also goes to the microSD card. NVS is small and shared;
+  // the card copy is the one restored first.
+  if (std::strcmp(key, kGridKey) == 0 && cydstore::available())
+    cydstore::writeFile("/wdghud/grid.bin", bytes.data(), bytes.size());
+#endif
   Preferences prefs;
   if (!prefs.begin(kNamespace, false)) {
     Serial.printf("G5A35: NVS open failed for %s\n", key);
@@ -236,13 +245,28 @@ std::vector<uint8_t> readBlob(Preferences& prefs, const char* key, size_t maxByt
 bool restoreLastGoodSnapshots() {
   Preferences prefs;
   if (!prefs.begin(kNamespace, true)) return false;
-  const auto grid = readBlob(prefs, kGridKey, kGridMaxBytes);
+  const auto nvsGrid = readBlob(prefs, kGridKey, kGridMaxBytes);
   // Once account isolation is enabled, the unscoped legacy OPERATOR blob
   // must never be restored, even after a failed or interrupted account switch.
   const bool scoped = wdg::accountScopedStore.enabled();
   const auto op = scoped ? std::vector<uint8_t>{} :
       readBlob(prefs, kOperatorKey, kOperatorMaxBytes);
   prefs.end();
+#ifdef WDG_BOARD_CYD
+  auto grid = nvsGrid;
+  {
+    std::vector<uint8_t> sdGrid;
+    if (cydstore::readFile("/wdghud/grid.bin", sdGrid, kGridMaxBytes) && sdGrid.size() >= 10 &&
+        decodeGrid(sdGrid)) {
+      grid.swap(sdGrid);
+      Serial.println("H8.55 SD has the 3x3 snapshot");
+    } else if (!nvsGrid.empty() && cydstore::available()) {
+      cydstore::writeFile("/wdghud/grid.bin", nvsGrid.data(), nvsGrid.size());
+    }
+  }
+#else
+  const auto& grid = nvsGrid;
+#endif
   bool restored = false;
   if (!grid.empty() && decodeGrid(grid)) {
     for (int i = 0; i < 9; ++i) {

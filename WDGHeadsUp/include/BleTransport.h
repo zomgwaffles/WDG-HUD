@@ -42,3 +42,8 @@ bool consumeLossUpdate();
 uint8_t lossLevelAt(int32_t north, int32_t east);
 // The sector's loss detail for Sector Intel; false when the phone sent none.
 bool lossDetailAt(int32_t north, int32_t east, wdg::LossDetail& out);
+// H8.55: loss state for the CYD's microSD store (main loop only).
+uint32_t lossGeneration();
+void copyLossState(wdg::LossWindow& window, wdg::LossDetailTable& details);
+void restoreLossState(const wdg::LossWindow& window, const wdg::LossDetailTable& details);
+void clearLossState();

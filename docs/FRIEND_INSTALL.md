@@ -111,12 +111,18 @@ Swipe **down** to back out.
 
 **On home Wi-Fi**, the app slowly pre-loads the 21×21 sectors around you, about one per second, so the area is ready before you drive. It stops by itself on mobile data.
 
+### Optional: microSD card in the CYD
+
+Put a microSD card in the CYD's slot (FAT32, 32 GB or smaller; any cheap card works) before powering it. The CYD then also saves sectors from earlier drives and the skirmish arrows on the card. After a power cut it comes back as you left it, with the grid, skirmishes, Operator and gang stats, even before the phone reconnects. Without a card it works exactly as before.
+
+Leave the card in. If you take it out, the CYD carries on with its built-in storage.
+
 ## 5. Troubleshooting
 
 | Problem | Try |
 | --- | --- |
 | HUD never connects | Check **HUD DEVICE** is set to the right board. Keep the phone unlocked and nearby, then tap **RECONNECT WATCH** / **RECONNECT CYD** in the app. On the watch, a short press of **BOOT** while it's disconnected makes it advertise again. |
-| HUD restarted and the grid or loss markers are missing | Wake and unlock the phone. Android pauses Bluetooth scanning while the screen is off, so the phone reconnects when you wake it. Then it resends everything within a few seconds. |
+| HUD restarted and the grid or loss markers are missing (CYD: no microSD card) | Wake and unlock the phone. Android pauses Bluetooth scanning while the screen is off, so the phone reconnects when you wake it. Then it resends everything within a few seconds. |
 | Pairing fails | Use the code currently shown on the HUD, in Android's own pairing pop-up. If it still fails, remove the HUD under Android **Bluetooth settings** and pair again. |
 | No sector details or loss markers | Sign in again with **LOGIN TO WDGWARS WEBSITE**. The website login expires now and then. |
 | CYD taps land in the wrong place | **SET → CALIBRATE TOUCH**. |

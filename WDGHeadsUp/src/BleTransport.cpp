@@ -19,6 +19,9 @@
 #include "GeoSectorCache.h"
 #include "GeoPackedLevels.h"
 #include "LossWindow.h"
+#ifdef WDG_BOARD_CYD
+#include "CydStore.h"
+#endif
 #include "Display.h"
 #include "ViewportTransaction.h"
 #include <limits>
@@ -42,6 +45,8 @@ portMUX_TYPE lossLock = portMUX_INITIALIZER_UNLOCKED;
 wdg::LossWindow lossWindow;
 wdg::LossDetailTable lossDetails;
 volatile bool lossDirty = false;
+// H8.55: bumped on every loss change so the CYD's microSD store can save it.
+volatile uint32_t lossGen = 0;
 constexpr const char* SERVICE_UUID = "e4c1a100-7c0d-4f91-a2d4-7a50a9d1b001";
 constexpr const char* COMMAND_UUID = "e4c1a101-7c0d-4f91-a2d4-7a50a9d1b001";
 constexpr const char* RESPONSE_UUID = "e4c1a102-7c0d-4f91-a2d4-7a50a9d1b001";
@@ -346,6 +351,7 @@ class CommandCallbacks : public NimBLECharacteristicCallbacks {
         lossDetails.clear();  // the phone sends this window's details next
         portEXIT_CRITICAL(&lossLock);
         lossDirty = true;
+        lossGen = lossGen + 1;
         response->setValue("LOSS:OK");
       } else {
         response->setValue("LOSS:INVALID");
@@ -358,6 +364,7 @@ class CommandCallbacks : public NimBLECharacteristicCallbacks {
         const bool stored = lossDetails.put(parsed, now);
         portEXIT_CRITICAL(&lossLock);
         lossDirty = true;
+        lossGen = lossGen + 1;
         response->setValue(stored ? "LOSSD:OK" : "LOSSD:FULL");
       } else {
         response->setValue("LOSSD:INVALID");
@@ -1323,10 +1330,36 @@ uint8_t lossLevelAt(int32_t north, int32_t east) {
 }
 bool lossDetailAt(int32_t north, int32_t east, wdg::LossDetail& out) {
   const uint32_t now = millis();
+  int64_t wall = 0;
+#ifdef WDG_BOARD_CYD
+  cydstore::wallSeconds(wall);
+#endif
   portENTER_CRITICAL(&lossLock);
-  const bool found = lossDetails.find(north, east, now, out);
+  const bool found = lossDetails.find(north, east, now, out, wall);
   portEXIT_CRITICAL(&lossLock);
   return found;
+}
+uint32_t lossGeneration() { return lossGen; }
+void copyLossState(wdg::LossWindow& window, wdg::LossDetailTable& details) {
+  portENTER_CRITICAL(&lossLock);
+  window = lossWindow;
+  details = lossDetails;
+  portEXIT_CRITICAL(&lossLock);
+}
+void restoreLossState(const wdg::LossWindow& window, const wdg::LossDetailTable& details) {
+  portENTER_CRITICAL(&lossLock);
+  lossWindow = window;
+  lossDetails = details;
+  portEXIT_CRITICAL(&lossLock);
+  lossDirty = true;
+}
+void clearLossState() {
+  portENTER_CRITICAL(&lossLock);
+  lossWindow = wdg::LossWindow{};
+  lossDetails.clear();
+  portEXIT_CRITICAL(&lossLock);
+  lossDirty = true;
+  lossGen = lossGen + 1;
 }
 
 // G4C3: restored geographic cache updates and atomic redraws, independent of AP tiers.

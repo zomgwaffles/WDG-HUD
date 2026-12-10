@@ -13,6 +13,10 @@
 #include "GeoSectorCache.h"
 #include "esp_heap_caps.h"
 #include "ScreenSleepPolicy.h"
+#ifdef WDG_BOARD_CYD
+#include "CydStore.h"
+const char* currentOperatorUsername();
+#endif
 
 #ifdef WDG_BOARD_CYD
 // The CYD has no native USB; its USB port is a serial bridge on UART0.
@@ -81,11 +85,18 @@ void setup() {
     initializeTouch();
     initializeIdleAudio(); // Optional real ES7210 microphone; failure never blocks BLE.
     generate5x5SampleData();
+#ifdef WDG_BOARD_CYD
+    cydstore::begin();  // H8.55: optional microSD; absent card = NVS only
+#endif
     // Restore last validated samples before the first screen is drawn.
     // Phone, BLE, GPS and network are NOT prerequisites to displaying them.
     const bool recoveredSnapshot = restoreLastGoodSnapshots();
     if (recoveredSnapshot) stopHudTicker(false);
     restoreGeoSectorCache();
+#ifdef WDG_BOARD_CYD
+    // Activity chip and loss markers, for the callsign just restored.
+    cydstore::restorePersonal(currentOperatorUsername());
+#endif
     int32_t savedNorth = 0, savedEast = 0;
     if (recoveredSnapshot) {
         // Last-good snapshot is written immediately at every successful commit;
@@ -174,6 +185,9 @@ void loop() {
         stopHudTicker(true); // Failed or interrupted uplink: no COMPLETE.
     }
     tickGeoSectorCache(); // Coalesced wear-conscious flash persistence.
+#ifdef WDG_BOARD_CYD
+    cydstore::tick();     // Loss saves and SD remount retries.
+#endif
     if (!screenSleep.asleep()) {
         // Panel off: skip animation/icon repaints (and the idle microphone).
         // Waking repaints the whole current screen.

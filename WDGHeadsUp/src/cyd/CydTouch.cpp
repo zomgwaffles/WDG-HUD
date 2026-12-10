@@ -1,4 +1,8 @@
-// CYD implementation of Touch.h: XPT2046 resistive touch on its own SPI bus.
+// CYD implementation of Touch.h: XPT2046 resistive touch, bit-banged SPI.
+//
+// H8.55: the touch chip is driven in software on its own pins (25/32/39/33)
+// so the ESP32's VSPI bus is free for the microSD card. The XPT2046 reads a
+// few bytes per sample, so software SPI costs well under a millisecond.
 //
 // Taps only. Resistive panels make swipes unreliable, so every screen change
 // on the CYD is a visible button or a tile tap (see CydLayout.h).
@@ -11,7 +15,6 @@
 // on the first boot without a saved calibration, and from Settings.
 #include <Arduino.h>
 #include <Preferences.h>
-#include <SPI.h>
 #include "Touch.h"
 #include "Display.h"
 #include "CydLayout.h"
@@ -19,22 +22,33 @@
 using namespace cyd;
 
 namespace {
-SPIClass touchSpi(VSPI);
-const SPISettings kTouchSpi(2000000, MSBFIRST, SPI_MODE0);
+// SPI mode 0, MSB first: the chip shifts out on the falling edge, we sample
+// after the rising edge. Each half-clock is >= 1 us (the XPT2046 needs 200 ns).
+uint8_t xptTransfer(uint8_t out) {
+  uint8_t in = 0;
+  for (int bit = 7; bit >= 0; --bit) {
+    digitalWrite(kTouchMosi, (out >> bit) & 1 ? HIGH : LOW);
+    delayMicroseconds(1);
+    digitalWrite(kTouchSck, HIGH);
+    delayMicroseconds(1);
+    in = static_cast<uint8_t>((in << 1) | (digitalRead(kTouchMiso) == HIGH ? 1 : 0));
+    digitalWrite(kTouchSck, LOW);
+  }
+  return in;
+}
 
 // One 12-bit XPT2046 conversion. 0xB1/0xC1 measure pressure (Z1/Z2),
 // 0xD1 is X, 0x91 is Y; the final 0xD0 powers the ADC down between reads.
 uint16_t xptRead(uint8_t command) {
-  touchSpi.transfer(command);
-  const uint16_t hi = touchSpi.transfer(0);
-  const uint16_t lo = touchSpi.transfer(0);
+  xptTransfer(command);
+  const uint16_t hi = xptTransfer(0);
+  const uint16_t lo = xptTransfer(0);
   return static_cast<uint16_t>(((hi << 8) | lo) >> 3) & 0x0FFF;
 }
 
 // Raw (ADC) position of a firm press, averaged; false when not pressed.
 bool readRaw(int& rawX, int& rawY) {
   if (digitalRead(kTouchIrq) == HIGH) return false;  // IRQ is low while pressed
-  touchSpi.beginTransaction(kTouchSpi);
   digitalWrite(kTouchCs, LOW);
   const int z = 4095 + xptRead(0xB1) - xptRead(0xC1);
   xptRead(0xD1);  // first sample after a mux change is noisy; discard
@@ -42,7 +56,6 @@ bool readRaw(int& rawX, int& rawY) {
   for (int i = 0; i < 4; ++i) { sumX += xptRead(0xD1); sumY += xptRead(0x91); }
   xptRead(0xD0);
   digitalWrite(kTouchCs, HIGH);
-  touchSpi.endTransaction();
   if (z < 150) return false;  // too light: noise, not a finger
   rawX = sumX / 4;
   rawY = sumY / 4;
@@ -223,7 +236,10 @@ void initializeTouch() {
   pinMode(kTouchCs, OUTPUT);
   digitalWrite(kTouchCs, HIGH);
   pinMode(kTouchIrq, INPUT);
-  touchSpi.begin(kTouchSck, kTouchMiso, kTouchMosi, kTouchCs);
+  pinMode(kTouchSck, OUTPUT);
+  digitalWrite(kTouchSck, LOW);
+  pinMode(kTouchMosi, OUTPUT);
+  pinMode(kTouchMiso, INPUT);  // GPIO39 is input-only, no pull-up
   loadCalibration();
   Serial.printf("CYD XPT2046 touch ready (calibration %s)\n",
                 calibrationSaved ? "saved" : "default");
