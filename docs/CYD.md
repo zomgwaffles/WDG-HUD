@@ -61,9 +61,9 @@ The grid squares:
 - **3×3 square:**
   - AP total;
   - up to three tier lines (`T2:350`);
-  - the hardest tier present, filling the cut top-right corner;
+  - the hardest tier present, filling the cut top-right corner (none when it is only T1);
   - a border in the owning gang's colour.
-- **5×5 square:** AP total, plus the hardest-tier corner.
+- **5×5 square:** AP total, plus the hardest-tier corner (none when it is only T1).
 - **Unknown square:** dim yellow hatching with `?`.
 - **5×5 centre square:** a magenta bar at its foot.
 

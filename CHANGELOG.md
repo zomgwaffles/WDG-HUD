@@ -2,10 +2,11 @@
 
 This is a **development-history summary**, not a claim of published GitHub releases. Version identifiers `G5Axx` are internal accepted milestones. Android's current `versionName = "1.0"` should not be treated as proof of a published public v1.0. Entries through G5A46.2 derive from the engineering handoff and were checked against the current project structure; later milestones also reflect maintainer-reported local tests.
 
-## Unreleased — H8.56–H8.58 CYD fixes (2026-12-10)
+## Unreleased — H8.56–H8.59 CYD fixes (2026-12-10)
 
 - **No blinking on Operator and Gang:** a reply from the phone redraws the page only when something shown on it changed. Before, every reply cleared and redrew the whole screen, so opening Operator blinked two or three times.
 - **Skirmish markers by count:** the CYD shows one, two or three white pips centred under the AP total (25+, 100+, 500+ APs lost) instead of a grey, yellow, orange or red corner triangle. 50–99 now shows as one triangle. The watch and phone are unchanged.
+- **No T1 corner flag:** a 3×3 or 5×5 square whose hardest tier is T1 no longer fills its corner; the flag starts at T2.
 - **microSD diagnostics:** the boot log says whether the card did not answer or answered with a filesystem it can't read (not FAT32). Mounting retries at 10, 4 and 1 MHz.
 
 ## Unreleased — H8.55 microSD storage on the CYD (2026-12-10)

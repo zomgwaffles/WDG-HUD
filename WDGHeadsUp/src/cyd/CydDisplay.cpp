@@ -365,7 +365,7 @@ void drawPageHeader(const char* title, bool back = true) {
 }
 
 // ---------------------------------------------------------------- grid tiles
-// Corner cut of a grid tile; the hardest-tier flag fills it on the 3x3.
+// Corner cut of a grid tile; the hardest-tier flag fills it (H8.59: not for T1).
 int tileCut(int size) { return size > 60 ? 10 : 6; }
 void tileFrame(int x, int y, int size, uint16_t edge) {
   // H8.45 vivid gang color; H8.46 chamfered neon frame on a tint of it.
@@ -478,7 +478,7 @@ void draw3x3Tile(int index) {
   int hardest = 0;
   for (int tier = 1; tier <= 10; ++tier)
     if (liveTierCounts[index][tier] > 0) hardest = tier;
-  if (hardest) cornerFlag(x, y, kGrid3Tile, tileCut(kGrid3Tile), tierColor(hardest));
+  if (hardest > 1) cornerFlag(x, y, kGrid3Tile, tileCut(kGrid3Tile), tierColor(hardest));
 
   // One size per line type on every tile, whatever the digit count: totals
   // large (six digits still fit in 72 px), tier lines small.
@@ -507,7 +507,7 @@ void draw5x5Tile(int slot) {
   int hardest = 0;
   for (int tier = 1; tier <= 10; ++tier)
     if (tiers[tier] > 0) hardest = tier;
-  if (hardest) cornerFlag(x, y, kGrid5Tile, tileCut(kGrid5Tile), tierColor(hardest));
+  if (hardest > 1) cornerFlag(x, y, kGrid5Tile, tileCut(kGrid5Tile), tierColor(hardest));
   char total[18];
   snprintf(total, sizeof(total), "%d", data.total);
   textCentered(x + kGrid5Tile / 2, y + 18, total, 1, WHITE);  // one size: 5x5 fits 6 digits
