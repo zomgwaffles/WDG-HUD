@@ -14,6 +14,7 @@ bool geoCacheRecenter(int32_t centerNorth, int32_t centerEast);
 // A false result indicates an UNKNOWN tile in the active geographic window.
 bool geoCacheTileAvailable(int slot);
 bool geoCacheCurrentCenter(int32_t& north, int32_t& east);
+bool geoCacheDisplayCenter(int32_t& north, int32_t& east);
 void tickGeoSectorCache();
 
 // Single-sector cache-only uplink. A received validated tile updates a partial window.

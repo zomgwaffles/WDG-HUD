@@ -43,7 +43,7 @@ The **BOOT** button (GPIO0) behaves as on the watch: a short press while disconn
 
 The grid fills the left 240×240. A 76-pixel column on the right shows:
 - the WDG//HUD title;
-- GPS and BLE link lights, the sync status and progress bar;
+- GPS and BLE link lights, the sync status and progress bar. When idle the status reads **LIVE** (phone connected, grid current), **SAVED** (no phone: the last grid from storage), **CACHED** (a summary grid, sync for full detail) or **AWAITING** (no grid yet);
 - the clock and the heading arrow;
 - a tier colour key;
 - the **5x5/3x3**, **OPER** and **SET** buttons.

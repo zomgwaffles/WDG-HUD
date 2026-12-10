@@ -471,6 +471,14 @@ bool geoCacheCurrentCenter(int32_t& n,int32_t& e) {
   n=centerNorth;e=centerEast;return true;
 }
 
+// H8.62: the center the grid on screen was saved around, including after a
+// boot that restored the last 3x3 and is waiting for the phone's CENTER.
+// Loss markers use it so they show before the phone reconnects.
+bool geoCacheDisplayCenter(int32_t& n,int32_t& e) {
+  if(!haveCenter && !haveSavedInspectionCenter) return false;
+  n=centerNorth;e=centerEast;return true;
+}
+
 bool geoCacheTileAvailable(int slot) {
   // Without a locally selected geographic center, the legacy restored snapshot
   // remains authoritative; it was already checked as one atomic nine-sector set.

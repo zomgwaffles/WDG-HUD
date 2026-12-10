@@ -397,7 +397,7 @@ void unknownTile(int x, int y, int size) {
 // the slot's absolute sector around the cache's current GPS center.
 uint8_t lossLevelForSlot(int slot, int side) {
   int32_t north = 0, east = 0;
-  if (!geoCacheCurrentCenter(north, east)) return 0;
+  if (!geoCacheDisplayCenter(north, east)) return 0;
   const int half = side / 2;
   return lossLevelAt(north + half - slot / side, east + slot % side - half);
 }
@@ -440,7 +440,7 @@ void drawLossMarker(int x, int y, int tileSize, uint8_t level) {
 
 // The sector Sector Intel is showing, as an absolute sector id.
 bool inspectedSector(int32_t& north, int32_t& east) {
-  if (!activeNavigation || !geoCacheCurrentCenter(north, east)) return false;
+  if (!activeNavigation || !geoCacheDisplayCenter(north, east)) return false;
   const bool from5x5 = activeNavigation->detailFrom5x5;
   const int slot = from5x5 ? activeNavigation->selectedSector5x5 : activeNavigation->selectedSector;
   const int side = from5x5 ? 5 : 3, half = side / 2;
@@ -644,8 +644,11 @@ void statusText(char (&out)[24], int& progress) {
       snprintf(out, sizeof(out), "COMPLETE");
       break;
     case HudStatus::Idle:
+      // H8.62: LIVE only while the phone is connected; SAVED is the last
+      // detailed grid from storage.
       snprintf(out, sizeof(out), "%s", viewportDisplayActive() ? "CACHED"
-                                       : live3x3Data ? "LIVE" : "AWAITING");
+                                       : !live3x3Data ? "AWAITING"
+                                       : bleIsConnected() ? "LIVE" : "SAVED");
       break;
   }
 }
