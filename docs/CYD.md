@@ -69,13 +69,13 @@ The grid squares:
 
 **Loss markers** are white down-pointing pips centred under the AP total. The number of pips is set by the APs lost (H8.57–H8.58; the watch and phone still use colours):
 
-| Triangles | APs lost |
+| Pips | APs lost |
 | --- | --- |
 | ▼ | 25 or more |
 | ▼▼ | 100 or more |
 | ▼▼▼ | 500 or more |
 
-These are the same bands as the phone's HUD view. SECTOR INTEL shows the sector's tiers and, when present, a striped loss panel at the bottom:
+SECTOR INTEL shows the sector's tiers and, when present, a striped loss panel at the bottom. The panel keeps the phone's colours: grey 25+, yellow 50+, orange 100+, red 500+ APs lost. It shows:
 - **LOST** or **SKIRMISH**, and the APs lost;
 - the number of flips;
 - the attacker, in their gang colour;

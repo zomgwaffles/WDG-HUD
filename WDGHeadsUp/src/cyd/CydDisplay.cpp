@@ -403,9 +403,18 @@ uint8_t lossLevelForSlot(int slot, int side) {
 }
 // H8.56: skirmish severity is the number of pips, not the colour. The four
 // loss levels (25+, 50+, 100+, 500+ APs lost) fold into three: one pip for
-// 25+, two for 100+, three for 500+. Sector Intel's loss panel stays red.
-constexpr uint16_t kLossTint = RED_AP;
-uint16_t lossColor(uint8_t level) { return level ? kLossTint : 0; }
+// 25+, two for 100+, three for 500+.
+// Sector Intel's loss panel keeps the phone's four colours (H8.60):
+// grey 25+, yellow 50+, orange 100+, red 500+.
+uint16_t lossColor(uint8_t level) {
+  switch (level) {
+    case 1: return GREY;
+    case 2: return YELLOW_AP;
+    case 3: return ORANGE_AP;
+    case 4: return RED_AP;
+    default: return 0;
+  }
+}
 uint8_t lossMarkCount(uint8_t level) {
   switch (level) {
     case 1: case 2: return 1;
